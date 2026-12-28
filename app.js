@@ -148,32 +148,8 @@
     </svg>`;
   }
 
-  function babySvg({ id, color, trim }) {
-    const ear = id === 'babyBear'
-      ? `<circle cx="51" cy="46" r="29"/><circle cx="51" cy="46" r="15" fill="${trim}" stroke="none"/>`
-      : id === 'babyBunny'
-      ? `<path d="M78 40Q48 -1 25 40C3 78 5 127 26 126Q44 126 45 88L65 61Z"/><path d="M48 42Q27 59 25 102" fill="none" stroke="#fff0ed" stroke-width="12"/>`
-      : `<path d="M36 83Q25 56 32 17Q38 7 86 41Z"/><path d="M46 59L44 31L68 46Z" fill="#ff9394" stroke="none"/>`;
-    return `<svg class="gacha-svg baby" viewBox="0 0 220 220" aria-hidden="true" focusable="false">
-      <g stroke="#39253a" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" fill="${color}">
-        ${ear}<g transform="translate(220 0) scale(-1 1)">${ear}</g>
-        <circle cx="110" cy="111" r="87"/>
-        <path d="M41 143Q110 191 179 143Q168 182 110 192Q52 182 41 143" fill="${trim}" stroke="none"/>
-        <path d="M62 158C63 181 74 193 89 191Q110 214 131 191C146 193 157 181 158 158" fill="#fffbea"/>
-        <path d="M40 118C40 78 68 65 110 69C152 65 180 78 180 118C180 154 153 171 110 171S40 154 40 118Z" fill="#ffe2bf" stroke-width="6"/>
-        <path d="M96 70C85 90 115 97 113 81" fill="none" stroke-width="5"/>
-        <path d="M71 51Q84 42 93 42" fill="none" stroke="#fff" opacity=".7"/>
-        <g fill="#39253a" stroke="none"><circle cx="98" cy="53" r="4"/><circle cx="122" cy="53" r="4"/><ellipse cx="110" cy="58" rx="5" ry="3"/>
-          ${[79,141].map(x=>`<ellipse cx="${x}" cy="115" rx="9" ry="12"/><circle cx="${x-2}" cy="111" r="3.5" fill="white"/><ellipse cx="${x<110?65:155}" cy="135" rx="13" ry="8" fill="#ff9292"/>`).join('')}</g>
-        <path d="M110 138C75 120 72 166 110 166C148 166 145 120 110 138Z" fill="${color}" stroke-width="5"/>
-        <circle cx="110" cy="167" r="14" fill="none" stroke-width="10"/><circle cx="110" cy="167" r="14" fill="none" stroke="#fff5ce" stroke-width="4"/>
-        <path d="M110 132L116 143L129 145L119 155L121 167L110 161L99 167L101 155L91 145L104 143Z" fill="#ffdc56" stroke-width="4"/>
-      </g></svg>`;
-  }
-
   /** 扭蛋本体：圆滚滚的双色扭蛋壳 + 中缝带 + 徽标；穿上套装后换成套装涂装与配饰。 */
   function gachaSvg(capsule, uid, skinId) {
-    if (SKIN_SETS[skinId]?.category === 'baby') return babySvg(SKIN_SETS[skinId]);
     if (SKIN_SETS[skinId]?.tomoe) return sharinganSvg(SKIN_SETS[skinId].tomoe, uid);
     const meta = capsule || {};
     const xmas = skinId === 'xmas';
@@ -461,7 +437,7 @@
               if (type === 'skin') {
                 const skinSet = SKIN_SETS[String(e.skinId || '')];
                 // 旧版读写时曾把 -5 这类负数洗成 0，这里按套装价格补回，保证记录里看到的仍是扣星
-                delta = delta !== 0 ? -Math.abs(delta) : (skinSet ? -skinSet.price : 0);
+                delta = delta !== 0 ? -Math.abs(delta) : (skinSet ? -5 : 0);
               } else {
                 delta = Math.max(0, delta);
               }
@@ -502,6 +478,11 @@
       const purchased = history.filter(e => e.type === 'skin' && e.delta < 0).map(e => e.skinId);
       const saved = version === 4 && Array.isArray(item?.owned) ? item.owned : [];
       const owned = [...new Set([...saved, ...purchased])].filter(key => SKIN_SET_LIST.some(set => set.id === key));
+      // 旧版允许直接买高阶，保留最高等级并补齐低阶，不改历史和余额。
+      for (const key of owned) {
+        const previous = SKIN_SETS[key].requires;
+        if (previous && !owned.includes(previous)) owned.push(previous);
+      }
       const active = version === 4 ? item?.active : item?.setId;
       if (owned.length) skins[id] = { owned, active: owned.includes(active) ? active : '' };
     });
@@ -1355,6 +1336,10 @@
     return student.history.filter((e) => e.type === 'correct').length;
   }
 
+  function missingLevel(studentId, set) {
+    return set.requires && !ownsSkin(studentId, set.requires) ? SKIN_SETS[set.requires] : null;
+  }
+
   function redeemSkin() {
     const student = shopStudent();
     const set = SKIN_SETS[shopUi.skinId];
@@ -1366,6 +1351,11 @@
     if (Date.now() >= skinCategoryOf(set.id).endsAt) {
       renderApp({ keepScroll: true });
       showToast(set.name + ' 兑换已结束，未扣星', { tone: 'warn', icon: 'lock' });
+      return;
+    }
+    const missing = missingLevel(student.id, set);
+    if (missing) {
+      showToast('请先解锁' + missing.name, { tone: 'warn', icon: 'lock' });
       return;
     }
     if (student.points < set.price) {
@@ -1443,14 +1433,16 @@
     const student = shopStudent();
     const ownedIds = student ? ownedSkinIds(student.id) : [];
     const ownsSelected = !!student && ownedIds.includes(set.id);
+    const missing = student && missingLevel(student.id, set);
+    const actionLabel = set.requires ? '升级' : '兑换';
     const hasSkin = ownedIds.length > 0;
     const order = state.students.slice().sort((a, b) =>
       (b.points >= set.price ? 1 : 0) - (a.points >= set.price ? 1 : 0) || b.points - a.points || a.no - b.no);
-    const eligible = ended ? 0 : order.filter((s) => s.points >= set.price && !ownsSkin(s.id, set.id)).length;
+    const eligible = ended ? 0 : order.filter((s) => s.points >= set.price && !ownsSkin(s.id, set.id) && !missingLevel(s.id, set)).length;
 
     const studentsHtml = order.map((s) => {
       const on = !!student && s.id === student.id;
-      const ok = s.points >= set.price;
+      const ok = s.points >= set.price && !missingLevel(s.id, set);
       return `<button type="button" class="shop-student${on ? ' is-selected' : ''}${ok ? '' : ' is-short'}" data-action="shop-pick-student" data-student="${s.id}" aria-pressed="${on}">
         <span class="shop-student-avatar theme-${s.theme}">${esc(initialOf(s.name))}</span>
         <span class="shop-student-name">${esc(s.name)}</span>
@@ -1460,7 +1452,7 @@
 
     const balance = student ? student.points : 0;
     const short = Math.max(0, set.price - balance);
-    const canPay = !ended && !!student && !ownsSelected && short === 0;
+    const canPay = !ended && !!student && !ownsSelected && !missing && short === 0;
     let summaryLine = '';
     let balanceLine = '';
     if (!student) summaryLine = '还没有同学可以兑换';
@@ -1468,12 +1460,16 @@
       summaryLine = `<b>${esc(student.name)}</b> 已经拥有${esc(set.name)}（已有 ${ownedIds.length} 套装扮）`;
       balanceLine = '已拥有的款式可以在下方直接切换，不用再花星星';
     }
+    else if (missing) {
+      summaryLine = `请先解锁${esc(missing.name)}`;
+      balanceLine = '不能跳级，预览不会扣星';
+    }
     else if (ended) {
       summaryLine = `${esc(set.name)}的限时兑换已结束`;
       balanceLine = '可选择其他开放兑换的皮肤';
     }
     else {
-      summaryLine = `<b>${esc(student.name)}</b> 用 <b>${set.price}</b> 颗星换上${esc(set.name)}`;
+      summaryLine = `<b>${esc(student.name)}</b> 用 <b>${set.price}</b> 颗星${set.requires ? '升级到' : '换上'}${esc(set.name)}`;
       const ownedNote = hasSkin ? `（已拥有 ${ownedIds.length} 套）` : '';
       balanceLine = short > 0 ? `还差 ${short} 颗星${ownedNote}` : `现有 ${balance} 颗星，换完还剩 ${balance - set.price} 颗${ownedNote}`;
     }
@@ -1484,21 +1480,21 @@
       return `<button type="button" class="skin-tab${on ? ' is-selected' : ''}" data-action="shop-pick-category" data-category="${esc(cat.id)}" aria-pressed="${on}">
         <span class="skin-tab-swatch" style="background:${esc(first ? first.color : '#d99a2b')}" aria-hidden="true"></span>
         <span class="skin-tab-name">${esc(cat.name)}</span>
-        <span class="skin-tab-price">${cat.price} 星</span>
+        <span class="skin-tab-price">${cat.price} 星${first.tomoe ? '起' : ''}</span>
         <span class="sale-tag" data-state="${now >= cat.endsAt ? 'ended' : cat.lastDay ? 'limited' : 'permanent'}">${now >= cat.endsAt ? '已结束' : cat.lastDay ? '限时' : '常驻'}</span>
-        ${cat.skins.length > 1 ? `<span class="skin-tab-count">${cat.skins.length} 款</span>` : ''}
+        ${cat.skins.length > 1 ? `<span class="skin-tab-count">${cat.skins.length} ${first.tomoe ? '级' : '款'}</span>` : ''}
       </button>`;
     }).join('');
 
     const variantsHtml = category.skins.length > 1
       ? `<div class="skin-variants" role="group" aria-label="${esc(category.name)}可选款式">
-          <span class="skin-variants-label">${esc(category.name)}可选 ${category.skins.length} 款：</span>
+          <span class="skin-variants-label">${set.tomoe ? '写轮眼 · 逐级解锁（共 35 星）' : esc(category.name) + '可选 ' + category.skins.length + ' 款：'}</span>
           ${category.skins.map((skinId) => {
             const item = SKIN_SETS[skinId];
             const on = skinId === set.id;
             return `<button type="button" class="skin-variant${on ? ' is-selected' : ''}" data-action="shop-pick-skin" data-skin="${esc(skinId)}" aria-pressed="${on}">
               <span class="skin-variant-art" aria-hidden="true">${capsuleMarkup('cola', 'shop-variant-' + skinId, skinId)}</span>
-              <span class="skin-variant-copy"><span class="skin-variant-name">${esc(item.name)}</span><span class="skin-variant-price">${item.price} 星</span></span>
+              <span class="skin-variant-copy"><span class="skin-variant-name">${esc(item.name)}</span><span class="skin-variant-price">${item.tomoe && ownedIds.includes(item.id) ? '已解锁' : (item.requires ? '升级 ' : '') + item.price + ' 星'}</span></span>
             </button>`;
           }).join('')}
         </div>`
@@ -1552,28 +1548,28 @@
             <h2>${esc(set.name)}</h2>
             <ul class="skin-parts">${set.parts.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
             <p class="skin-price">${icon('star')}<strong>${set.price}</strong><span>颗星 / 每位同学</span></p>
-            <p class="skin-note">每位同学可以拥有多套装扮；同一款只需兑换一次，兑换后会自动换上。</p>
+            <p class="skin-note">${set.tomoe ? '先用 5 星解锁一勾玉，再花 10 星升二勾玉，最后花 20 星升三勾玉。已解锁的等级可免费换穿。' : '每位同学可以拥有多套装扮；同一款只需兑换一次，兑换后会自动换上。'}</p>
           </div>
         </aside>
 
         <div class="shop-steps">
           <section class="shop-step">
-            <h3><span class="step-no">1</span>谁来兑换<small>${eligible} 位同学可兑换</small></h3>
+            <h3><span class="step-no">1</span>谁来${actionLabel}<small>${eligible} 位同学可${actionLabel}</small></h3>
             <div class="shop-students" role="group" aria-label="选择兑换同学">${studentsHtml}</div>
           </section>
           <section class="shop-step">
             <h3><span class="step-no">2</span>确认装扮对象<small>装扮属于选中的同学，不对应具体花色</small></h3>
-            <div class="shop-owner-note">${student ? esc(student.name) + ' 会拥有这套' + esc(set.name.replace(/套装$/, '')) + '装扮' : '先在上面选择一位同学'}</div>
+            <div class="shop-owner-note">${student ? esc(student.name) + ' · ' + (missing ? '需先解锁' + esc(missing.name) : esc(set.name)) : '先在上面选择一位同学'}</div>
           </section>
           <section class="shop-step shop-step--pay">
-            <h3><span class="step-no">3</span>确认兑换</h3>
+            <h3><span class="step-no">3</span>确认${actionLabel}</h3>
             <div class="shop-summary">
               <span class="shop-summary-capsule">${capsuleMarkup('cola', 'shop-summary', set.id)}</span>
               <div class="shop-summary-copy">
                 <p class="shop-summary-line">${summaryLine}</p>
                 <p class="shop-summary-balance">${balanceLine}</p>
               </div>
-              <button type="button" class="btn btn--primary" data-action="redeem-skin" ${canPay ? '' : 'disabled'}>${icon('gift')} ${ownsSelected ? '已拥有' : ended ? '已结束' : '兑换'}</button>
+              <button type="button" class="btn btn--primary" data-action="redeem-skin" ${canPay ? '' : 'disabled'}>${icon(missing ? 'lock' : 'gift')} ${ownsSelected ? '已拥有' : ended ? '已结束' : missing ? '未解锁' : actionLabel}</button>
             </div>
           </section>
         </div>

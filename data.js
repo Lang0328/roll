@@ -158,33 +158,25 @@
       parts: ['龙角帽', '金龙须', '青绿金鳞腰封', '碧绿龙鳞涂装'],
       color: '#2f9a76'
     },
-    ...Object.fromEntries([
-      ['babyBear', '小熊', '#ffc365', '#ae562b'],
-      ['babyBunny', '垂耳兔', '#ffadc7', '#b4446b'],
-      ['babyKitten', '小猫', '#91def3', '#307893']
-    ].map(([id, animal, color, trim]) => [id, {
-      id, category: 'baby', name: animal + '奶娃', price: 5, color, trim,
-      parts: [animal + '软帽', '奶油色围兜', '星星奶嘴', '蜜桃腮红']
-    }])),
     ...Object.fromEntries(['一', '二', '三'].map((number, index) => {
       const id = 'sharingan' + (index + 1);
       return [id, {
         id, category: 'sharingan', tomoe: index + 1,
-        name: number + '勾玉写轮眼', price: 5, color: '#cf2236',
+        name: number + '勾玉写轮眼', price: [5, 10, 20][index], color: '#cf2236',
+        requires: index ? 'sharingan' + index : null,
         parts: [number + '枚墨黑勾玉', '绯红瞳环', '黑曜石外壳', '银色光边']
       }];
     }))
   };
 
   /**
-   * 皮肤库的分栏：圣诞 1 款、新年、写轮眼、奶娃各 3 款，每款都是 5 颗星。
+   * 圣诞、新年按款兑换，写轮眼分类显示起价，逐级扣星。
    * 栏目标题与价格显示在皮肤库顶部 tab；每款的具体套装仍用各自的 skin id 记录在同学身上。
    */
   const SKIN_CATEGORIES = [
     { id: 'xmas', name: '圣诞套装', price: 5, lastDay: '2027-01-10', skins: ['xmas'] },
     { id: 'newyear', name: '新年套装', price: 5, lastDay: '2027-02-05', skins: ['newyear', 'lantern', 'dragon'] },
-    { id: 'sharingan', name: '写轮眼', price: 5, skins: ['sharingan1', 'sharingan2', 'sharingan3'] },
-    { id: 'baby', name: '奶娃', price: 5, skins: ['babyBear', 'babyBunny', 'babyKitten'] }
+    { id: 'sharingan', name: '写轮眼', price: 5, skins: ['sharingan1', 'sharingan2', 'sharingan3'] }
   ];
 
   /** 只包含基础信息的名单（不含积分/记录） */

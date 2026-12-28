@@ -1781,15 +1781,6 @@ svg {
     radial-gradient(rgba(255, 248, 230, 0.15) 1px, transparent 1.3px);
 }
 
-.skin-card[data-skin^="baby"] .skin-preview {
-  background: radial-gradient(#fff9ed 2px, transparent 2.5px) 0 0 / 18px 18px, #e9cce5;
-}
-.skin-card[data-skin^="baby"] .skin-preview-disc {
-  background: #fff5d8;
-  box-shadow: 0 0 0 7px #ffffff85;
-}
-.roll-skin-badge[data-skin^="baby"] { background: #ffccdc; color: #39253a; }
-
 .skin-card[data-skin^="sharingan"] .skin-preview {
   background: radial-gradient(circle, #85213c, #21192d 72%);
 }
