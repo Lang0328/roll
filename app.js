@@ -128,8 +128,29 @@
     return `<path d="M-30 74 L126 -82 M-30 122 L174 -82 M-30 170 L222 -82 M-30 218 L270 -82" stroke="${accent}" stroke-opacity="0.28" stroke-width="22" fill="none"/>`;
   }
 
+  // 同一套瞳环按勾玉数等角分布，小尺寸的机台扭蛋也能看清级别。
+  function sharinganSvg(count, uid) {
+    const iris = 'iris-' + String(uid).replace(/[^a-zA-Z0-9_-]/g, '');
+    const marks = Array.from({ length: count }, (_, i) =>
+      `<path class="tomoe" transform="rotate(${i * 360 / count} 110 112)" d="M110 53a14 14 0 1 0 14 15Q127 52 105 42Q111 48 110 53Z"/>`).join('');
+    return `<svg class="gacha-svg sharingan" viewBox="0 0 220 220" aria-hidden="true" focusable="false">
+      <defs><radialGradient id="${iris}">
+        <stop stop-color="#ff9473"/><stop offset=".42" stop-color="#ff493e"/>
+        <stop offset=".8" stop-color="#e5152b"/><stop offset="1" stop-color="#840725"/>
+      </radialGradient></defs>
+      <circle cx="110" cy="112" r="87" fill="#282337" stroke="#100f1b" stroke-width="7"/>
+      <path d="M34 92A79 79 0 0 1 151 45M186 132A79 79 0 0 1 69 179" fill="none" stroke="#c3bccc" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="110" cy="112" r="72" fill="url(#${iris})" stroke="#130f1d" stroke-width="6"/>
+      <circle cx="110" cy="112" r="45" fill="none" stroke="#640b21" stroke-width="3"/>
+      <g fill="#120e1b">${marks}<circle cx="110" cy="112" r="21"/></g>
+      <path d="M56 91Q63 71 83 60" fill="none" stroke="#fff1e0" stroke-width="8" stroke-linecap="round" opacity=".8"/>
+      <circle cx="99" cy="101" r="5" fill="#fff" opacity=".85"/>
+    </svg>`;
+  }
+
   /** 扭蛋本体：圆滚滚的双色扭蛋壳 + 中缝带 + 徽标；穿上套装后换成套装涂装与配饰。 */
   function gachaSvg(capsule, uid, skinId) {
+    if (SKIN_SETS[skinId]?.tomoe) return sharinganSvg(SKIN_SETS[skinId].tomoe, uid);
     const meta = capsule || {};
     const xmas = skinId === 'xmas';
     const newyear = skinId === 'newyear';

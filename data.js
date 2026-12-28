@@ -157,16 +157,25 @@
       category: 'newyear',
       parts: ['龙角帽', '金龙须', '青绿金鳞腰封', '碧绿龙鳞涂装'],
       color: '#2f9a76'
-    }
+    },
+    ...Object.fromEntries(['一', '二', '三'].map((number, index) => {
+      const id = 'sharingan' + (index + 1);
+      return [id, {
+        id, category: 'sharingan', tomoe: index + 1,
+        name: number + '勾玉写轮眼', price: 5, color: '#cf2236',
+        parts: [number + '枚墨黑勾玉', '绯红瞳环', '黑曜石外壳', '银色光边']
+      }];
+    }))
   };
 
   /**
-   * 皮肤库的分栏：圣诞栏 1 款，新年栏 3 款（新年 / 灯笼 / 舞龙），同栏每款都是 5 颗星。
+   * 皮肤库的分栏：圣诞 1 款、新年 3 款、写轮眼 3 款，每款都是 5 颗星。
    * 栏目标题与价格显示在皮肤库顶部 tab；每款的具体套装仍用各自的 skin id 记录在同学身上。
    */
   const SKIN_CATEGORIES = [
     { id: 'xmas', name: '圣诞套装', price: 5, skins: ['xmas'] },
-    { id: 'newyear', name: '新年套装', price: 5, skins: ['newyear', 'lantern', 'dragon'] }
+    { id: 'newyear', name: '新年套装', price: 5, skins: ['newyear', 'lantern', 'dragon'] },
+    { id: 'sharingan', name: '写轮眼', price: 5, skins: ['sharingan1', 'sharingan2', 'sharingan3'] }
   ];
 
   /** 只包含基础信息的名单（不含积分/记录） */

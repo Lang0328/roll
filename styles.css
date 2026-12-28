@@ -1769,6 +1769,15 @@ svg {
     radial-gradient(rgba(255, 248, 230, 0.15) 1px, transparent 1.3px);
 }
 
+.skin-card[data-skin^="sharingan"] .skin-preview {
+  background: radial-gradient(circle, #85213c, #21192d 72%);
+}
+
+.skin-card[data-skin^="sharingan"] .skin-preview-disc {
+  background: #fbc3a4;
+  box-shadow: 0 0 0 6px #e4465144, 0 0 0 16px #e4465122;
+}
+
 .skin-preview-disc {
   position: absolute;
   width: 150px;
@@ -2590,6 +2599,11 @@ svg {
 .roll-skin-badge[data-skin="dragon"] {
   background: #2f9a76;
   color: var(--cream);
+}
+
+.roll-skin-badge[data-skin^="sharingan"] {
+  background: #94152b;
+  color: #fff6e6;
 }
 
 .roll-capsule .gacha-art,
