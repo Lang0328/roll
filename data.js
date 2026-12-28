@@ -1,5 +1,5 @@
 /* 星斗抓抓机 · 玩家名单与匿名扭蛋
- * 名单来自老师提供的 36 人班级名单。
+ * 名单来自老师提供的班级名单：高二三班 36 人、高二4班 41 人，两个班的数据分开保存、互不影响。
  * 机台里只有不命名的扭蛋：三组配色 16 / 15 / 15 款，共 46 款，只靠壳色、花纹与徽标区分。
  * 扭蛋与同学没有固定对应：每次铺池时把今天还没被抽到的同学随机装进扭蛋。
  * 抽中不加分，回答正确才 +1 颗星；回答错误不扣分；也可以从加分名单直接 +1 星。积分从 0 开始。
@@ -79,7 +79,7 @@
     ['galaxy', 'mythic', 'star', '#7d7dff', '#a8005a', '#ffe45c', 'dots']
   ];
 
-  // 老师提供的 36 人班级名单
+  // 老师提供的 36 人班级名单（高二三班）
   const ROSTER_NAMES = [
     '杜伊依', '顾妙竹', '黄如斯', '刘静宜', '刘思怡', '卢允雯',
     '钱辰祎', '沈玥', '施雁琳', '唐睿琦', '陶佳琪', '薛涵钰',
@@ -88,6 +88,25 @@
     '施嘉杰', '王嘉翎', '魏诣', '奚王之', '肖晨希', '徐甦逸',
     '薛文昊', '杨徐豪', '张家睿', '章厚君', '查焕鸿', '赵翊廷'
   ];
+
+  // 高二4班 41 人名单（来自老师提供的《高二4.xlsx》，按表格序号排列）
+  const ROSTER_NAMES_4 = [
+    '郭一阳', '黄丽莎', '寇今', '李慧怡', '王媛可', '颜孜寅',
+    '郁妍', '赵瑾夕', '朱佳欣', '程梓晟', '顾博轩', '黄俊文',
+    '黄申生', '黄彦博', '李世恩', '罗凯文', '濮瑞麟', '钱奕轩',
+    '任清波', '施逸辰', '宋致远', '田陆', '王炜翔', '王一帆',
+    '王胤珺', '王子信', '吴玉璞', '徐靖轩', '宣懿宸', '严正霖',
+    '颜志顺', '杨嘉艺', '赵凯文', '赵屹博', '周煦晨', '朱俊霖',
+    '朱祉帆', '刘励阳', '钱叶泊', '徐玮恒', '张鑫杰'
+  ];
+
+  /** 班级列表：后续再加班级时，在这里补一项即可（id 一旦启用就不要改，存档按 id 区分）。 */
+  const CLASSES = [
+    { id: 'g2-3', name: '高二三班', roster: ROSTER_NAMES },
+    { id: 'g2-4', name: '高二4班', roster: ROSTER_NAMES_4 }
+  ];
+
+  const DEFAULT_CLASS_ID = 'g2-3';
 
   function startOfDay(date) {
     const d = new Date(date);
@@ -111,6 +130,7 @@
       id: 'xmas',
       name: '圣诞套装',
       price: 5,
+      category: 'xmas',
       parts: ['圣诞帽', '冬青果', '黑皮带与金扣', '红绿雪花涂装'],
       color: '#d6322b'
     },
@@ -118,28 +138,46 @@
       id: 'newyear',
       name: '新年套装',
       price: 5,
+      category: 'newyear',
       parts: ['醒狮帽', '金铃铛', '红绸金边腰封', '朱红鎏金烟花涂装'],
       color: '#e0a82e'
     },
     lantern: {
       id: 'lantern',
       name: '灯笼套装',
-      price: 6,
+      price: 5,
+      category: 'newyear',
       parts: ['灯笼帽', '红流苏', '金边红锦腰带', '橙红灯笼涂装'],
       color: '#ec7a2c'
     },
     dragon: {
       id: 'dragon',
       name: '舞龙套装',
-      price: 8,
+      price: 5,
+      category: 'newyear',
       parts: ['龙角帽', '金龙须', '青绿金鳞腰封', '碧绿龙鳞涂装'],
       color: '#2f9a76'
     }
   };
 
+  /**
+   * 皮肤库的分栏：圣诞栏 1 款，新年栏 3 款（新年 / 灯笼 / 舞龙），同栏每款都是 5 颗星。
+   * 栏目标题与价格显示在皮肤库顶部 tab；每款的具体套装仍用各自的 skin id 记录在同学身上。
+   */
+  const SKIN_CATEGORIES = [
+    { id: 'xmas', name: '圣诞套装', price: 5, skins: ['xmas'] },
+    { id: 'newyear', name: '新年套装', price: 5, skins: ['newyear', 'lantern', 'dragon'] }
+  ];
+
   /** 只包含基础信息的名单（不含积分/记录） */
-  function buildRoster() {
-    return ROSTER_NAMES.map(function (name, i) {
+  function rosterNamesOf(source) {
+    if (Array.isArray(source)) return source;
+    if (source && Array.isArray(source.roster)) return source.roster;
+    return ROSTER_NAMES;
+  }
+
+  function buildRoster(source) {
+    return rosterNamesOf(source).map(function (name, i) {
       return {
         id: String(i + 1),
         no: i + 1,
@@ -169,15 +207,17 @@
   }
 
   /** 每位同学都从 0 颗星开始。 */
-  function buildSeedStudents() {
-    return buildRoster().map(function (base) {
+  function buildSeedStudents(source) {
+    return buildRoster(source).map(function (base) {
       return Object.assign({}, base, { points: 0, history: [] });
     });
   }
 
   window.CLAW_DATA = {
+    classes: CLASSES,
+    defaultClassId: DEFAULT_CLASS_ID,
     defaultClassName: '高二三班',
-    classOptions: ['高二三班'],
+    classOptions: CLASSES.map(function (item) { return item.name; }),
     storeKey: 'starr-claw-v2',
     backupStoreKey: 'starr-claw-v2-backup',
     legacyStoreKeys: ['sunny-valley-farm-v2'],
@@ -185,6 +225,7 @@
     tiers: TIERS,
     batches: BATCHES,
     skinSets: SKIN_SETS,
+    skinCategories: SKIN_CATEGORIES,
     capsuleKeys: CAPSULE_DEFS.map(function (row) { return row[0]; }),
     capsuleMeta: buildCapsuleMeta(),
     buildRoster: buildRoster,

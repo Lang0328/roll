@@ -22,8 +22,15 @@
   const STORE_KEY = DATA.storeKey;
   const BACKUP_KEY = DATA.backupStoreKey || (STORE_KEY + '-backup');
   const RESCUE_KEY = STORE_KEY + '-rescue';
-  const CLASS_OPTIONS = Array.isArray(DATA.classOptions) && DATA.classOptions.length ? DATA.classOptions : [DATA.defaultClassName];
-  const STUDENT_COUNT = 36;
+  const CLASS_DEFS = (Array.isArray(DATA.classes) && DATA.classes.length
+    ? DATA.classes
+    : [{ id: DATA.defaultClassId || 'default', name: DATA.defaultClassName || '我的班级', roster: null }]
+  ).map((item) => ({
+    id: String(item.id),
+    name: String(item.name || DATA.defaultClassName || '我的班级'),
+    roster: Array.isArray(item.roster) ? item.roster.slice() : null
+  }));
+  const DEFAULT_CLASS_ID = CLASS_DEFS.some((def) => def.id === DATA.defaultClassId) ? DATA.defaultClassId : CLASS_DEFS[0].id;
   const CAPSULES = DATA.capsuleMeta || {};
 
   const modalRoot = document.getElementById('modalRoot');
@@ -42,8 +49,10 @@
   const PILE_SIZE = 40;
 
   let state = null;
+  let classStore = {};        // 所有班级的存档：{ [classId]: { className, lastStudentId, skins, students } }
+  let activeClassId = '';     // 当前班级 id，state 永远指向 classStore[activeClassId]
   let pointsUi = { query: '', sort: 'roster' };
-  let shopUi = { studentId: null, key: null };
+  let shopUi = { studentId: null, categoryId: null, skinId: null, picks: {} };
   let activeRoute = { name: 'claw', id: null };
   let rollModal = null;      // { studentId, eventIds, trigger, capsule, phase }
   let settingsModal = null;  // { trigger, confirm, section }
@@ -366,19 +375,28 @@
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + hm;
   }
 
-  function createSeedState() {
+  function classDefById(classId) {
+    return CLASS_DEFS.find((def) => def.id === classId) || null;
+  }
+
+  function activeClassDef() {
+    return classDefById(activeClassId) || CLASS_DEFS[0];
+  }
+
+  /** 单个班级的全新存档（0 颗星、无记录、无装扮） */
+  function seedClassState(def) {
     return {
-      version: 2,
-      className: DATA.defaultClassName,
+      className: def.name,
       lastStudentId: '1',
       skins: {},
-      students: DATA.buildSeedStudents()
+      students: DATA.buildSeedStudents(def)
     };
   }
 
-  function normalizeLoaded(parsed) {
-    if (!parsed || parsed.version !== 2 || !Array.isArray(parsed.students)) return null;
-    const meta = DATA.buildRoster();
+  /** 校验并规范化一个班级的存档；名单长度必须与 data.js 里该班的名单一致。 */
+  function normalizeClassState(parsed, def) {
+    if (!parsed || !Array.isArray(parsed.students)) return null;
+    const meta = DATA.buildRoster(def);
     if (parsed.students.length !== meta.length) return null;
     const savedById = new Map();
     parsed.students.forEach((item) => {
@@ -395,7 +413,13 @@
               let type = ['roll', 'correct', 'wrong', 'award', 'task', 'skin'].includes(rawType) ? rawType : 'award';
               let delta = Math.round(Number(e.delta) || 0);
               // 兑换皮肤是唯一会扣星的事件，保留负数；其余事件只会加星
-              delta = type === 'skin' ? -Math.max(0, delta) : Math.max(0, delta);
+              if (type === 'skin') {
+                const skinSet = SKIN_SETS[String(e.skinId || '')];
+                // 旧版读写时曾把 -5 这类负数洗成 0，这里按套装价格补回，保证记录里看到的仍是扣星
+                delta = delta !== 0 ? -Math.abs(delta) : (skinSet ? -skinSet.price : 0);
+              } else {
+                delta = Math.max(0, delta);
+              }
               // 旧存档迁移：以前“抽中即自动 +1”，改名成“回答正确”，已到手的星星不收回
               let legacy = e.legacy === true;
               if (type === 'roll' && delta >= 1) { type = 'correct'; delta = 1; legacy = true; }
@@ -422,7 +446,7 @@
     });
     // 旧默认班名“彩虹班”迁移到新的默认班名；老师自定义过的班名保持不动
     const classRaw = typeof parsed.className === 'string' ? parsed.className.trim().slice(0, 16) : '';
-    const className = !classRaw || LEGACY_DEFAULT_CLASS_NAMES.includes(classRaw) ? DATA.defaultClassName : classRaw;
+    const className = !classRaw || LEGACY_DEFAULT_CLASS_NAMES.includes(classRaw) ? def.name : classRaw;
     const last = savedById.has(String(parsed.lastStudentId)) ? String(parsed.lastStudentId) : '1';
     // 装扮记录：按同学保存套装；兼容旧版按扭蛋 key 保存的数据
     const skins = {};
@@ -437,12 +461,41 @@
       });
     }
     return {
-      version: 2,
       className,
       lastStudentId: last,
       skins,
       students
     };
+  }
+
+  /**
+   * 存档格式 v3：{ version: 3, activeClass, classes: { [classId]: 班级存档 }, savedAt }
+   * 兼容旧版 v2（整份只有默认班），读取时自动迁移进默认班，星星、记录、装扮都不丢。
+   */
+  function normalizeEnvelope(parsed) {
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.version === 3 && parsed.classes && typeof parsed.classes === 'object') {
+      const store = {};
+      let anyValid = false;
+      CLASS_DEFS.forEach((def) => {
+        const normalized = normalizeClassState(parsed.classes[def.id], def);
+        if (normalized) {
+          store[def.id] = normalized;
+          anyValid = true;
+        }
+      });
+      if (!anyValid) return null;
+      let active = CLASS_DEFS.some((def) => def.id === parsed.activeClass) ? String(parsed.activeClass) : '';
+      if (!active || !store[active]) active = store[DEFAULT_CLASS_ID] ? DEFAULT_CLASS_ID : Object.keys(store)[0];
+      return { activeClassId: active, classStore: store };
+    }
+    if (parsed.version === 2 && Array.isArray(parsed.students)) {
+      const def = classDefById(DEFAULT_CLASS_ID);
+      const normalized = normalizeClassState(parsed, def);
+      if (!normalized) return null;
+      return { activeClassId: DEFAULT_CLASS_ID, classStore: { [DEFAULT_CLASS_ID]: normalized } };
+    }
+    return null;
   }
 
   function rescueRaw(raw) {
@@ -455,9 +508,9 @@
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw);
-      const normalized = normalizeLoaded(parsed);
-      if (!normalized) { rescueRaw(raw); return null; }
-      return { state: normalized, savedAt: Number(parsed.savedAt) || 0 };
+      const snapshot = normalizeEnvelope(parsed);
+      if (!snapshot) { rescueRaw(raw); return null; }
+      return { snapshot, savedAt: Number(parsed.savedAt) || 0 };
     } catch (err) {
       rescueRaw(raw);
       return null;
@@ -468,27 +521,33 @@
     const primary = readStored(STORE_KEY);
     const backup = readStored(BACKUP_KEY);
     // 主存档和备份都在时取较新的一份；主存档损坏时自然回退到备份。
-    if (primary && backup) return primary.savedAt >= backup.savedAt ? primary.state : backup.state;
-    if (primary) return primary.state;
-    if (backup) return backup.state;
+    if (primary && backup) return primary.savedAt >= backup.savedAt ? primary.snapshot : backup.snapshot;
+    if (primary) return primary.snapshot;
+    if (backup) return backup.snapshot;
     const legacyKeys = Array.isArray(DATA.legacyStoreKeys) ? DATA.legacyStoreKeys : [];
     for (let i = 0; i < legacyKeys.length; i++) {
       const legacy = readStored(legacyKeys[i]);
-      if (legacy) return legacy.state;
+      if (legacy) return legacy.snapshot;
     }
-    return createSeedState();
+    return { activeClassId: DEFAULT_CLASS_ID, classStore: {} };
   }
 
   /**
    * 每次加星/换肤/点名后立刻保存：主存档写入后回读校验，再写一份备份。
    * 主存档写不进去时退回备份并提示老师；页面隐藏/关闭时再兜底保存一次。
+   * 所有班级一起存放在同一个信封里，当前班永远同步回 classStore[activeClassId]。
    */
   function saveState(options = {}) {
-    if (!state) return false;
+    if (!state || !activeClassId) return false;
     let payload = '';
     try {
-      state.savedAt = Date.now();
-      payload = JSON.stringify(state);
+      classStore[activeClassId] = state;
+      payload = JSON.stringify({
+        version: 3,
+        activeClass: activeClassId,
+        classes: classStore,
+        savedAt: Date.now()
+      });
       localStorage.setItem(STORE_KEY, payload);
       if (localStorage.getItem(STORE_KEY) !== payload) throw new Error('readback mismatch');
       try { localStorage.setItem(BACKUP_KEY, payload); } catch (backupErr) { /* 主存档已写入，备份失败不阻塞 */ }
@@ -903,7 +962,7 @@
         <div class="claw-console">
           <div class="console-plate">
             <p class="console-kicker" id="castKicker">${esc(priorityHint())}</p>
-            <p class="console-count">${esc(state.className)}<span class="dot">·</span>今日已点 <b data-stat="today-called">${called}</b> / ${STUDENT_COUNT} 人<span class="dot">·</span>全班共 <b data-stat="total-points">${total}</b> 颗星</p>
+            <p class="console-count">${esc(state.className)}<span class="dot">·</span>今日已点 <b data-stat="today-called">${called}</b> / ${state.students.length} 人<span class="dot">·</span>全班共 <b data-stat="total-points">${total}</b> 颗星</p>
           </div>
           <div class="claw-controls" role="group" aria-label="抓爪操控">
             <button type="button" class="claw-key claw-key--drop" id="dropClawBtn" data-action="drop-claw" aria-label="下爪抓取（空格）">${icon('claw')}<span>下爪</span></button>
@@ -1117,6 +1176,65 @@
 
   // ---------- 皮肤：装扮查询与兑换 ----------
   const SKIN_SET_LIST = Object.keys(SKIN_SETS).map((id) => SKIN_SETS[id]);
+  const SKIN_CATEGORIES = (Array.isArray(DATA.skinCategories) && DATA.skinCategories.length
+    ? DATA.skinCategories.map((cat) => ({
+        id: String(cat.id),
+        name: String(cat.name || ''),
+        price: Number(cat.price) || 0,
+        skins: (Array.isArray(cat.skins) ? cat.skins : []).filter((id) => SKIN_SETS[id])
+      })).filter((cat) => cat.skins.length)
+    : [{ id: 'all', name: '全部套装', price: 0, skins: Object.keys(SKIN_SETS) }]
+  ).map((cat) => ({
+    id: cat.id,
+    name: cat.name,
+    price: cat.price || Math.min.apply(null, cat.skins.map((id) => SKIN_SETS[id].price)),
+    skins: cat.skins
+  }));
+
+  function skinCategoryOf(skinId) {
+    return SKIN_CATEGORIES.find((cat) => cat.skins.includes(skinId)) || null;
+  }
+
+  /** 保证 shopUi 当前分类与套装选择有效；切换班级后会在新班重新从圣诞栏开始。 */
+  function ensureShopSelection() {
+    if (!SKIN_SET_LIST.length) return null;
+    if (!SKIN_SETS[shopUi.skinId]) shopUi.skinId = SKIN_SET_LIST[0].id;
+    let category = skinCategoryOf(shopUi.skinId);
+    if (!category && shopUi.categoryId) category = SKIN_CATEGORIES.find((cat) => cat.id === shopUi.categoryId) || null;
+    if (!category) category = SKIN_CATEGORIES[0] || null;
+    if (!category) return null;
+    shopUi.categoryId = category.id;
+    if (!category.skins.includes(shopUi.skinId)) {
+      const remembered = shopUi.picks && category.skins.includes(shopUi.picks[category.id]) ? shopUi.picks[category.id] : '';
+      shopUi.skinId = remembered || category.skins[0];
+    }
+    return { category, set: SKIN_SETS[shopUi.skinId] };
+  }
+
+  function shopPickCategory(categoryId) {
+    const category = SKIN_CATEGORIES.find((cat) => cat.id === categoryId);
+    if (!category) return;
+    shopUi.categoryId = category.id;
+    if (!category.skins.includes(shopUi.skinId)) {
+      const remembered = shopUi.picks && category.skins.includes(shopUi.picks[category.id]) ? shopUi.picks[category.id] : '';
+      shopUi.skinId = remembered || category.skins[0];
+    }
+    renderApp({ keepScroll: true });
+    focusElement($(`[data-action="shop-pick-category"][data-category="${category.id}"]`));
+  }
+
+  function shopPickSkin(skinId) {
+    if (!SKIN_SETS[skinId]) return;
+    const category = skinCategoryOf(skinId);
+    shopUi.skinId = skinId;
+    if (category) {
+      shopUi.categoryId = category.id;
+      shopUi.picks = shopUi.picks || {};
+      shopUi.picks[category.id] = skinId;
+    }
+    renderApp({ keepScroll: true });
+    focusElement($(`[data-action="shop-pick-skin"][data-skin="${skinId}"]`));
+  }
 
   function ownedSkins(studentId) {
     const id = String(studentId);
@@ -1203,8 +1321,9 @@
   }
 
   function shopViewHtml() {
-    if (!shopUi.skinId || !SKIN_SETS[shopUi.skinId]) shopUi.skinId = SKIN_SET_LIST[0] && SKIN_SET_LIST[0].id;
-    const set = SKIN_SETS[shopUi.skinId];
+    const selection = ensureShopSelection();
+    if (!selection) return '<section class="shop-page"><p class="page-note">还没有可用的皮肤套装。</p></section>';
+    const { category, set } = selection;
     const student = shopStudent();
     const ownedSet = student && studentSkin(student.id);
     const hasSkin = !!ownedSet;
@@ -1236,11 +1355,30 @@
       balanceLine = short > 0 ? `还差 ${short} 颗星` : `现有 ${balance} 颗星，换完还剩 ${balance - set.price} 颗`;
     }
 
-    const skinTabsHtml = SKIN_SET_LIST.map((item) => `<button type="button" class="skin-tab${item.id === set.id ? ' is-selected' : ''}" data-action="shop-pick-skin" data-skin="${esc(item.id)}" aria-pressed="${item.id === set.id}">
-      <span class="skin-tab-swatch" style="background:${esc(item.color)}" aria-hidden="true"></span>
-      <span class="skin-tab-name">${esc(item.name)}</span>
-      <span class="skin-tab-price">${item.price} 星</span>
-    </button>`).join('');
+    const skinTabsHtml = SKIN_CATEGORIES.map((cat) => {
+      const first = SKIN_SETS[cat.skins[0]];
+      const on = cat.id === category.id;
+      return `<button type="button" class="skin-tab${on ? ' is-selected' : ''}" data-action="shop-pick-category" data-category="${esc(cat.id)}" aria-pressed="${on}">
+        <span class="skin-tab-swatch" style="background:${esc(first ? first.color : '#d99a2b')}" aria-hidden="true"></span>
+        <span class="skin-tab-name">${esc(cat.name)}</span>
+        <span class="skin-tab-price">${cat.price} 星</span>
+        ${cat.skins.length > 1 ? `<span class="skin-tab-count">${cat.skins.length} 款</span>` : ''}
+      </button>`;
+    }).join('');
+
+    const variantsHtml = category.skins.length > 1
+      ? `<div class="skin-variants" role="group" aria-label="${esc(category.name)}可选款式">
+          <span class="skin-variants-label">${esc(category.name)}可选 ${category.skins.length} 款：</span>
+          ${category.skins.map((skinId) => {
+            const item = SKIN_SETS[skinId];
+            const on = skinId === set.id;
+            return `<button type="button" class="skin-variant${on ? ' is-selected' : ''}" data-action="shop-pick-skin" data-skin="${esc(skinId)}" aria-pressed="${on}">
+              <span class="skin-variant-art" aria-hidden="true">${capsuleMarkup('cola', 'shop-variant-' + skinId, skinId)}</span>
+              <span class="skin-variant-copy"><span class="skin-variant-name">${esc(item.name)}</span><span class="skin-variant-price">${item.price} 星</span></span>
+            </button>`;
+          }).join('')}
+        </div>`
+      : '';
 
     const dressedCount = state.students.filter((s) => studentSkin(s.id)).length;
     const assignRowsHtml = state.students.map((s) => {
@@ -1268,6 +1406,7 @@
       </header>
 
       <div class="skin-tabs" role="tablist" aria-label="选择装扮套装">${skinTabsHtml}</div>
+      ${variantsHtml}
 
       <div class="shop-grid">
         <aside class="skin-card" data-skin="${esc(set.id)}">
@@ -2472,11 +2611,11 @@
   function confirmBoxHtml() {
     return `<div class="confirm-card" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmText" tabindex="-1">
       <span class="confirm-icon">${icon('trash')}</span>
-      <h4 id="confirmTitle">清空全部积分？</h4>
-      <p id="confirmText">所有同学的星星、记录和已兑换的装扮都会清零，无法撤销。名单和班级保留。</p>
+      <h4 id="confirmTitle">清空本班全部积分？</h4>
+      <p id="confirmText">本班所有同学的星星、记录和已兑换的装扮都会清零，无法撤销。名单、班级名称和其他班级的数据都会保留。</p>
       <div class="confirm-actions">
         <button type="button" class="btn btn--ghost btn--small" data-action="cancel-clear">先不了</button>
-        <button type="button" class="btn btn--danger btn--small" data-action="confirm-clear">清空积分</button>
+        <button type="button" class="btn btn--danger btn--small" data-action="confirm-clear">清空本班积分</button>
       </div>
     </div>`;
   }
@@ -2509,6 +2648,14 @@
   }
 
   function settingsModalHtml() {
+    const classOptionsHtml = CLASS_DEFS.map((def) => {
+      const saved = classStore[def.id];
+      const title = saved ? saved.className : def.name;
+      const count = saved ? saved.students.length : DATA.buildRoster(def).length;
+      const current = def.id === activeClassId;
+      return `<option value="${esc(def.id)}" ${current ? 'selected' : ''}>${esc(title)}（${count} 人）${current ? ' · 当前' : ''}</option>`;
+    }).join('');
+    const totalStudents = state.students.length;
     return `<div class="modal-overlay settings-overlay">
       <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" tabindex="-1">
         <div class="modal-head">
@@ -2519,10 +2666,10 @@
           <label class="field">
             <span>换班</span>
             <span class="select-field">
-              <select id="classSelect">${CLASS_OPTIONS.map((name) => `<option value="${esc(name)}" ${name === state.className ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>
+              <select id="classSelect">${classOptionsHtml}</select>
               ${icon('chevron-down', 'select-chevron')}
             </span>
-            <span class="field-hint">暂时开放：${esc(CLASS_OPTIONS.join('、'))}，后续班级会陆续加入；选择后会同步更新下面的班级名称。</span>
+            <span class="field-hint">选择后立即切换班级（没点保存的名单修改不会保留）。每个班的星星、记录和装扮分开保存。</span>
           </label>
           <label class="field">
             <span>班级名称</span>
@@ -2530,15 +2677,15 @@
           </label>
           <div id="devPanelSlot" hidden></div>
           <label class="field">
-            <span class="field-label-row"><span>学生名单</span><span id="rosterCount" class="field-counter">${rosterCount()} / ${STUDENT_COUNT}</span></span>
+            <span class="field-label-row"><span>学生名单</span><span id="rosterCount" class="field-counter">${rosterCount()} / ${totalStudents}</span></span>
             <textarea id="rosterInput" rows="9" spellcheck="false">${esc(state.students.map((s) => s.name).join('\n'))}</textarea>
-            <span class="field-hint">每行一个名字，顺序就是名单顺序。必须是 ${STUDENT_COUNT} 位。</span>
+            <span class="field-hint">每行一个名字，顺序就是名单顺序。必须是 ${totalStudents} 位。</span>
             <span id="rosterError" class="field-error" hidden></span>
           </label>
         </div>
         <div id="confirmBox"></div>
         <div class="modal-foot" id="settingsFoot">
-          <button type="button" class="btn btn--danger-ghost" data-action="ask-clear">${icon('trash')} 清空全部积分</button>
+          <button type="button" class="btn btn--danger-ghost" data-action="ask-clear">${icon('trash')} 清空本班积分</button>
           <div class="modal-foot-right">
             <button type="button" class="btn btn--ghost" data-action="close-modal">取消</button>
             <button type="button" class="btn btn--primary" data-action="save-roster">${icon('check')} 保存</button>
@@ -2617,6 +2764,39 @@
     }
   }
 
+  /** 换班：先保存当前班，再切到目标班（首次进入某班时用种子存档），所有班级各自独立保存。 */
+  function switchClass(classId) {
+    const def = classDefById(classId);
+    if (!def || def.id === activeClassId) return;
+    if (rollModal || awardModal || (machine?.busy && !machine.dropIn)) {
+      const select = $('#classSelect');
+      if (select) select.value = activeClassId;
+      return;
+    }
+    saveState({ silent: true });
+    activeClassId = def.id;
+    if (!classStore[activeClassId]) classStore[activeClassId] = seedClassState(def);
+    state = classStore[activeClassId];
+    pointsUi = { query: '', sort: 'roster' };
+    shopUi = { studentId: null, categoryId: null, skinId: null, picks: {} };
+    developerStudentId = null;
+    developerMode = false;
+    lastJudgedRoll = null;
+    lastJudgeAt = 0;
+    closeModal({ silent: true });
+    saveState();
+    if (location.hash && location.hash !== '#/claw') {
+      location.hash = '#/claw';
+    } else {
+      renderApp();
+    }
+    showToast('已切换到 ' + state.className + '（' + state.students.length + ' 人）', {
+      tone: 'success',
+      icon: 'users',
+      key: 'class-switch'
+    });
+  }
+
   function setRosterError(message) {
     const errorEl = $('#rosterError');
     const rosterEl = $('#rosterInput');
@@ -2635,8 +2815,9 @@
     const countEl = $('#rosterCount');
     if (!rosterEl || !countEl) return;
     const count = parseRoster(rosterEl.value).length;
-    countEl.textContent = count + ' / ' + STUDENT_COUNT;
-    countEl.classList.toggle('is-ok', count === STUDENT_COUNT);
+    const expected = state.students.length;
+    countEl.textContent = count + ' / ' + expected;
+    countEl.classList.toggle('is-ok', count === expected);
   }
 
   function setSettingsConfirm(mode) {
@@ -2670,8 +2851,9 @@
       focusElement(classInput);
       return;
     }
-    if (names.length !== STUDENT_COUNT) {
-      setRosterError('名单需要正好 ' + STUDENT_COUNT + ' 位，现在是 ' + names.length + ' 位。');
+    const expected = state.students.length;
+    if (names.length !== expected) {
+      setRosterError('名单需要正好 ' + expected + ' 位，现在是 ' + names.length + ' 位。');
       focusElement(rosterInput);
       return;
     }
@@ -2713,7 +2895,7 @@
     forgetLastJudgedRoll();
     closeModal({ silent: true });
     renderApp({ keepScroll: true });
-    showToast('星星、记录和装扮都已清空', { tone: 'dark', icon: 'undo' });
+    showToast('本班的星星、记录和装扮都已清空', { tone: 'dark', icon: 'undo' });
   }
 
   // ============================================================
@@ -2797,10 +2979,11 @@
         renderApp({ keepScroll: true });
         focusElement($(`[data-action="shop-pick-student"][data-student="${shopUi.studentId}"]`));
         break;
+      case 'shop-pick-category':
+        shopPickCategory(el ? el.dataset.category : '');
+        break;
       case 'shop-pick-skin':
-        shopUi.skinId = el ? el.dataset.skin : shopUi.skinId;
-        renderApp({ keepScroll: true });
-        focusElement($(`[data-action="shop-pick-skin"][data-skin="${shopUi.skinId}"]`));
+        shopPickSkin(el ? el.dataset.skin : '');
         break;
       case 'redeem-skin':
         redeemSkin();
@@ -2846,8 +3029,7 @@
       const target = event.target;
       if (!target) return;
       if (target.id === 'classSelect') {
-        const nameInput = $('#classNameInput');
-        if (nameInput) nameInput.value = target.value;
+        switchClass(target.value);
         return;
       }
       if (target.id === 'devStudentSelect' && developerMode) {
@@ -2932,7 +3114,14 @@
   }
 
   function init() {
-    state = loadState();
+    const loaded = loadState();
+    activeClassId = loaded.activeClassId || DEFAULT_CLASS_ID;
+    classStore = loaded.classStore || {};
+    CLASS_DEFS.forEach((def) => {
+      if (!classStore[def.id]) classStore[def.id] = seedClassState(def);
+    });
+    if (!classStore[activeClassId]) activeClassId = DEFAULT_CLASS_ID;
+    state = classStore[activeClassId];
     saveState();
     bindEvents();
     renderApp();
