@@ -1365,6 +1365,21 @@ svg {
   height: 100%;
 }
 
+.player-skin.is-equipped {
+  background: var(--mustard-soft);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--mustard), 0 2px 0 var(--ink);
+}
+
+.player-skins-current {
+  flex-basis: 100%;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
 .player-skins-link {
   color: var(--red-deep);
   font-weight: 800;
@@ -3718,6 +3733,19 @@ svg {
   border-color: var(--mustard);
 }
 
+.skin-assign-row.is-empty {
+  background: transparent;
+  border-color: transparent;
+}
+
+.skin-assign-row.is-empty .skin-assign-name {
+  color: var(--ink-3);
+}
+
+.skin-assign-row.is-empty .shop-student-avatar {
+  opacity: 0.72;
+}
+
 .skin-assign-row .shop-student-avatar {
   width: 26px;
   height: 26px;
@@ -3761,6 +3789,13 @@ svg {
 .skin-assign-pick select:focus-visible {
   outline: 2px solid var(--red);
   outline-offset: 2px;
+}
+
+.skin-assign-pick select:disabled {
+  opacity: 0.68;
+  cursor: not-allowed;
+  background: var(--paper);
+  color: var(--ink-2);
 }
 
 .skin-assign-pick .select-chevron {

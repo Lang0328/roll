@@ -394,7 +394,7 @@
   }
 
   /** 校验并规范化一个班级的存档；名单长度必须与 data.js 里该班的名单一致。 */
-  function normalizeClassState(parsed, def) {
+  function normalizeClassState(parsed, def, version) {
     if (!parsed || !Array.isArray(parsed.students)) return null;
     const meta = DATA.buildRoster(def);
     if (parsed.students.length !== meta.length) return null;
@@ -448,18 +448,18 @@
     const classRaw = typeof parsed.className === 'string' ? parsed.className.trim().slice(0, 16) : '';
     const className = !classRaw || LEGACY_DEFAULT_CLASS_NAMES.includes(classRaw) ? def.name : classRaw;
     const last = savedById.has(String(parsed.lastStudentId)) ? String(parsed.lastStudentId) : '1';
-    // 装扮记录：按同学保存套装；兼容旧版按扭蛋 key 保存的数据
+    // 装扮记录：每位同学可以拥有多套装扮（owned），active 是当前穿在身上的那一套。
+    // 旧版可以免费指定装扮，穿着不等于购买。用兑换记录找回被换下的款式，不重复扣星。
     const skins = {};
-    if (parsed.skins && typeof parsed.skins === 'object') {
-      Object.keys(parsed.skins).forEach((key) => {
-        const item = parsed.skins[key];
-        if (!item || typeof item !== 'object') return;
-        const setId = String(item.setId || '');
-        const ownerId = String(item.ownerId || '');
-        if (!SKIN_SETS[setId] || !savedById.has(ownerId)) return;
-        if (!skins[ownerId]) skins[ownerId] = { setId, ownerId, at: Number(item.at) || 0 };
-      });
-    }
+    const entries = parsed.skins || {};
+    students.forEach(({ id, history }) => {
+      const item = version === 4 ? entries[id] : Object.values(entries).find(s => s && String(s.ownerId) === id);
+      const purchased = history.filter(e => e.type === 'skin' && e.delta < 0).map(e => e.skinId);
+      const saved = version === 4 && Array.isArray(item?.owned) ? item.owned : [];
+      const owned = [...new Set([...saved, ...purchased])].filter(key => SKIN_SET_LIST.some(set => set.id === key));
+      const active = version === 4 ? item?.active : item?.setId;
+      if (owned.length) skins[id] = { owned, active: owned.includes(active) ? active : '' };
+    });
     return {
       className,
       lastStudentId: last,
@@ -469,16 +469,17 @@
   }
 
   /**
-   * 存档格式 v3：{ version: 3, activeClass, classes: { [classId]: 班级存档 }, savedAt }
-   * 兼容旧版 v2（整份只有默认班），读取时自动迁移进默认班，星星、记录、装扮都不丢。
+   * 存档格式 v4：{ version: 4, activeClass, classes: { [classId]: 班级存档 }, savedAt }
+   * v4 的 skins 改为 { active, owned: [...] }（可拥有多套装扮）；
+   * 同时兼容 v3（两班结构、单套装扮）与 v2（整份只有默认班），读取时自动迁移，星星、记录、装扮都不丢。
    */
   function normalizeEnvelope(parsed) {
     if (!parsed || typeof parsed !== 'object') return null;
-    if (parsed.version === 3 && parsed.classes && typeof parsed.classes === 'object') {
+    if ((parsed.version === 3 || parsed.version === 4) && parsed.classes && typeof parsed.classes === 'object') {
       const store = {};
       let anyValid = false;
       CLASS_DEFS.forEach((def) => {
-        const normalized = normalizeClassState(parsed.classes[def.id], def);
+        const normalized = normalizeClassState(parsed.classes[def.id], def, parsed.version);
         if (normalized) {
           store[def.id] = normalized;
           anyValid = true;
@@ -491,7 +492,7 @@
     }
     if (parsed.version === 2 && Array.isArray(parsed.students)) {
       const def = classDefById(DEFAULT_CLASS_ID);
-      const normalized = normalizeClassState(parsed, def);
+      const normalized = normalizeClassState(parsed, def, parsed.version);
       if (!normalized) return null;
       return { activeClassId: DEFAULT_CLASS_ID, classStore: { [DEFAULT_CLASS_ID]: normalized } };
     }
@@ -543,7 +544,7 @@
     try {
       classStore[activeClassId] = state;
       payload = JSON.stringify({
-        version: 3,
+        version: 4,
         activeClass: activeClassId,
         classes: classStore,
         savedAt: Date.now()
@@ -1048,7 +1049,7 @@
         <span class="card-avatar">${esc(initialOf(student.name))}</span>
         <div class="card-info">
           <strong class="card-name">${esc(student.name)}</strong>
-          <span class="card-meta">被点 ${rollCallCount(student)} 次<span class="dot">·</span>${student.history.length} 条记录${skins ? `<span class="dot">·</span>装扮 ${skins} 颗` : ''}</span>
+          <span class="card-meta">被点 ${rollCallCount(student)} 次<span class="dot">·</span>${student.history.length} 条记录${skins ? `<span class="dot">·</span>已购 ${skins} 套` : ''}</span>
         </div>
       </div>
       <div class="card-foot">
@@ -1118,11 +1119,16 @@
     const next = all[(idx + 1) % all.length];
     const countText = student.history.length > HISTORY_LIMIT ? '最近 ' + HISTORY_LIMIT + ' 条' : student.history.length + ' 条';
     const owned = ownedSkins(student.id);
+    const equipped = studentSkin(student.id);
     const minPrice = SKIN_SET_LIST.length ? Math.min.apply(null, SKIN_SET_LIST.map((s) => s.price)) : 0;
     const skinsHtml = owned.length
       ? `<div class="player-skins">
-          <span class="player-skins-label">已换 ${owned.length} 套装扮</span>
-          <div class="player-skins-list">${owned.map((set, i) => `<span class="player-skin" title="${esc(set.name)}">${capsuleMarkup('cola', 'profile-' + student.id + '-' + i, set.id)}</span>`).join('')}</div>
+          <span class="player-skins-label">已拥有 ${owned.length} 套装扮</span>
+          <div class="player-skins-list">${owned.map((set, i) => {
+            const on = !!equipped && equipped.setId === set.id;
+            return `<span class="player-skin${on ? ' is-equipped' : ''}" title="${esc(set.name)}${on ? '（当前穿着）' : ''}">${capsuleMarkup('cola', 'profile-' + student.id + '-' + i, set.id)}</span>`;
+          }).join('')}</div>
+          <span class="player-skins-current">当前：${equipped ? esc(SKIN_SETS[equipped.setId].name) : '基础装扮'} <a class="player-skins-link" href="#/shop">去皮肤库切换</a></span>
         </div>`
       : `<div class="player-skins player-skins--empty">
           <span class="player-skins-label">${student.points >= minPrice ? '星星够换装扮了' : '攒够 ' + minPrice + ' 颗星可以换装扮'}</span>
@@ -1236,17 +1242,40 @@
     focusElement($(`[data-action="shop-pick-skin"][data-skin="${skinId}"]`));
   }
 
-  function ownedSkins(studentId) {
-    const id = String(studentId);
+  /** 已购皮肤 id 列表（按购买顺序，过滤掉已经不存在的套装）。 */
+  function ownedSkinIds(studentId) {
+    const id = String(studentId == null ? '' : studentId);
     const record = state.skins && state.skins[id];
-    const set = record && SKIN_SETS[record.setId];
-    return set ? [set] : [];
+    if (!record || !Array.isArray(record.owned)) return [];
+    return record.owned.filter((setId) => SKIN_SETS[setId]);
   }
 
+  function ownedSkins(studentId) {
+    return ownedSkinIds(studentId).map((setId) => SKIN_SETS[setId]);
+  }
+
+  function ownsSkin(studentId, setId) {
+    return !!setId && ownedSkinIds(studentId).includes(setId);
+  }
+
+  /** 当前穿在身上的装扮；只拥有、没穿时返回 null，抽选池按基础蛋处理。 */
   function studentSkin(studentId) {
     const id = String(studentId || '');
     const record = state.skins && state.skins[id];
-    return record && SKIN_SETS[record.setId] ? record : null;
+    const setId = record && record.active;
+    return setId && SKIN_SETS[setId] ? { setId, owned: ownedSkinIds(id) } : null;
+  }
+
+  /** 取（或建立）某位同学的装扮档案 { active, owned }。 */
+  function skinRecordFor(studentId) {
+    const id = String(studentId || '');
+    if (!state.skins || typeof state.skins !== 'object') state.skins = {};
+    let record = state.skins[id];
+    if (!record || !Array.isArray(record.owned)) {
+      record = { active: '', owned: [] };
+      state.skins[id] = record;
+    }
+    return record;
   }
 
   function capsuleLabel(key) {
@@ -1269,8 +1298,8 @@
     const student = shopStudent();
     const set = SKIN_SETS[shopUi.skinId];
     if (!student || !set) return;
-    if (studentSkin(student.id)) {
-      showToast(student.name + ' 已经有一套装扮了', { tone: 'warn', icon: 'gift' });
+    if (ownsSkin(student.id, set.id)) {
+      showToast(student.name + ' 已经拥有' + set.name + '，可在下方直接切换', { tone: 'warn', icon: 'gift' });
       return;
     }
     if (student.points < set.price) {
@@ -1281,30 +1310,46 @@
     const event = makeEvent('skin', -set.price, '');
     event.skinId = set.id;
     student.history.push(event);
-    state.skins[student.id] = { setId: set.id, ownerId: student.id, at: Date.now() };
+    const record = skinRecordFor(student.id);
+    if (!record.owned.includes(set.id)) record.owned.push(set.id);
+    record.active = set.id;
     lastJudgedRoll = null;
     lastJudgeAt = 0;
     saveState();
     renderApp({ keepScroll: true });
     confetti.fire({ count: 70 });
-    showToast(student.name + ' 换上了' + set.name, { tone: 'success', icon: 'gift' });
+    showToast(student.name + ' 用 ' + set.price + ' 颗星换上了' + set.name, { tone: 'success', icon: 'gift' });
   }
 
-  /** 皮肤页的「给每位同学选皮肤」：老师可以直接为任意同学指定一套装扮，不扣星星。 */
-  function assignStudentSkin(studentId, setId) {
+  /**
+   * 皮肤页的「已购皮肤切换」：只能在同学已经用星星买到的皮肤之间切换（或换回基础装扮），不花星星。
+   * 没买过的款式一律不允许直接穿上，想换新款式必须先在上方用星星兑换。
+   */
+  function switchStudentSkin(studentId, setId) {
     const student = getStudent(studentId);
     if (!student) return;
     const nextId = setId && SKIN_SETS[setId] ? setId : '';
+    if (nextId && !ownsSkin(student.id, nextId)) {
+      showToast('还没拥有' + SKIN_SETS[nextId].name + '，先在上方用星星兑换', { tone: 'warn', icon: 'lock' });
+      renderApp({ keepScroll: true });
+      return;
+    }
     const current = studentSkin(student.id);
     if ((current ? current.setId : '') === nextId) return;
-    if (nextId) state.skins[student.id] = { setId: nextId, ownerId: student.id, at: Date.now() };
-    else if (state.skins) delete state.skins[student.id];
+    if (nextId) {
+      const record = skinRecordFor(student.id);
+      if (!record.owned.includes(nextId)) return;
+      record.active = nextId;
+    } else {
+      const record = state.skins && state.skins[student.id];
+      if (record) record.active = '';
+    }
     const saved = saveState();
     if (saved) {
       showToast(student.name + (nextId ? ' 换上了' + SKIN_SETS[nextId].name : ' 换回了基础装扮'), {
         tone: 'success',
         icon: 'gift',
-        key: 'skin-assign',
+        key: 'skin-switch',
         duration: 2000
       });
     }
@@ -1325,12 +1370,12 @@
     if (!selection) return '<section class="shop-page"><p class="page-note">还没有可用的皮肤套装。</p></section>';
     const { category, set } = selection;
     const student = shopStudent();
-    const ownedSet = student && studentSkin(student.id);
-    const hasSkin = !!ownedSet;
-    const ownAnother = hasSkin && ownedSet.setId !== set.id;
+    const ownedIds = student ? ownedSkinIds(student.id) : [];
+    const ownsSelected = !!student && ownedIds.includes(set.id);
+    const hasSkin = ownedIds.length > 0;
     const order = state.students.slice().sort((a, b) =>
       (b.points >= set.price ? 1 : 0) - (a.points >= set.price ? 1 : 0) || b.points - a.points || a.no - b.no);
-    const eligible = order.filter((s) => s.points >= set.price).length;
+    const eligible = order.filter((s) => s.points >= set.price && !ownsSkin(s.id, set.id)).length;
 
     const studentsHtml = order.map((s) => {
       const on = !!student && s.id === student.id;
@@ -1344,15 +1389,18 @@
 
     const balance = student ? student.points : 0;
     const short = Math.max(0, set.price - balance);
-    const canPay = !!student && !hasSkin && short === 0;
+    const canPay = !!student && !ownsSelected && short === 0;
     let summaryLine = '';
     let balanceLine = '';
     if (!student) summaryLine = '还没有同学可以兑换';
-    else if (hasSkin && !ownAnother) summaryLine = `<b>${esc(student.name)}</b> 已经换过${esc(set.name)}`;
-    else if (ownAnother) summaryLine = `<b>${esc(student.name)}</b> 已换过${esc(ownedSet.name)}，每位同学最多一套装扮`;
+    else if (ownsSelected) {
+      summaryLine = `<b>${esc(student.name)}</b> 已经拥有${esc(set.name)}（已有 ${ownedIds.length} 套装扮）`;
+      balanceLine = '已拥有的款式可以在下方直接切换，不用再花星星';
+    }
     else {
       summaryLine = `<b>${esc(student.name)}</b> 用 <b>${set.price}</b> 颗星换上${esc(set.name)}`;
-      balanceLine = short > 0 ? `还差 ${short} 颗星` : `现有 ${balance} 颗星，换完还剩 ${balance - set.price} 颗`;
+      const ownedNote = hasSkin ? `（已拥有 ${ownedIds.length} 套）` : '';
+      balanceLine = short > 0 ? `还差 ${short} 颗星${ownedNote}` : `现有 ${balance} 颗星，换完还剩 ${balance - set.price} 颗${ownedNote}`;
     }
 
     const skinTabsHtml = SKIN_CATEGORIES.map((cat) => {
@@ -1381,15 +1429,23 @@
       : '';
 
     const dressedCount = state.students.filter((s) => studentSkin(s.id)).length;
+    const ownedTotal = state.students.reduce((sum, s) => sum + ownedSkinIds(s.id).length, 0);
     const assignRowsHtml = state.students.map((s) => {
+      const ownedIds = ownedSkinIds(s.id);
       const equipped = studentSkin(s.id);
-      return `<label class="skin-assign-row${equipped ? ' is-dressed' : ''}">
+      const nothingOwned = ownedIds.length === 0;
+      const options = nothingOwned
+        ? '<option value="" selected>未购买</option>'
+        : `<option value="" ${equipped ? '' : 'selected'}>无装扮</option>` +
+          SKIN_SET_LIST.map((item) => ownedIds.includes(item.id)
+            ? `<option value="${esc(item.id)}" ${equipped && equipped.setId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`
+            : `<option value="${esc(item.id)}" disabled>${esc(item.name)}（未购买）</option>`).join('');
+      return `<label class="skin-assign-row${equipped ? ' is-dressed' : ''}${nothingOwned ? ' is-empty' : ''}">
         <span class="shop-student-avatar theme-${s.theme}">${esc(initialOf(s.name))}</span>
         <span class="skin-assign-name">${esc(s.name)}</span>
         <span class="skin-assign-pick">
-          <select data-skin-pick data-student="${s.id}" aria-label="${esc(s.name)} 的皮肤">
-            <option value="" ${equipped ? '' : 'selected'}>无装扮</option>
-            ${SKIN_SET_LIST.map((item) => `<option value="${esc(item.id)}" ${equipped && equipped.setId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+          <select data-skin-pick data-student="${s.id}" aria-label="${esc(s.name)} 切换已购皮肤" ${nothingOwned ? 'disabled title="还没购买皮肤，请先在上方用星星兑换"' : ''}>
+            ${options}
           </select>
           ${icon('chevron-down', 'select-chevron')}
         </span>
@@ -1402,7 +1458,7 @@
           <p class="eyebrow">积分兑换</p>
           <h1>皮肤库</h1>
         </div>
-        <p class="page-note">攒够星星就能给同学换一套装扮；也可以在下方直接为每位同学挑选皮肤。<br>装扮只是好看，不影响点名。</p>
+        <p class="page-note">攒够星星就能给同学买装扮；买过的皮肤可以在下方自由切换。<br>装扮只是好看，不影响点名。</p>
       </header>
 
       <div class="skin-tabs" role="tablist" aria-label="选择装扮套装">${skinTabsHtml}</div>
@@ -1419,13 +1475,13 @@
             <h2>${esc(set.name)}</h2>
             <ul class="skin-parts">${set.parts.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
             <p class="skin-price">${icon('star')}<strong>${set.price}</strong><span>颗星 / 每位同学</span></p>
-            <p class="skin-note">每位同学最多换一套装扮。</p>
+            <p class="skin-note">每位同学可以拥有多套装扮；同一款只需兑换一次，兑换后会自动换上。</p>
           </div>
         </aside>
 
         <div class="shop-steps">
           <section class="shop-step">
-            <h3><span class="step-no">1</span>谁来兑换<small>${eligible} 位同学够星</small></h3>
+            <h3><span class="step-no">1</span>谁来兑换<small>${eligible} 位同学可兑换</small></h3>
             <div class="shop-students" role="group" aria-label="选择兑换同学">${studentsHtml}</div>
           </section>
           <section class="shop-step">
@@ -1440,7 +1496,7 @@
                 <p class="shop-summary-line">${summaryLine}</p>
                 <p class="shop-summary-balance">${balanceLine}</p>
               </div>
-              <button type="button" class="btn btn--primary" data-action="redeem-skin" ${canPay ? '' : 'disabled'}>${icon('gift')} 兑换</button>
+              <button type="button" class="btn btn--primary" data-action="redeem-skin" ${canPay ? '' : 'disabled'}>${icon('gift')} ${ownsSelected ? '已拥有' : '兑换'}</button>
             </div>
           </section>
         </div>
@@ -1449,10 +1505,10 @@
       <section class="skin-assign" aria-labelledby="skinAssignTitle">
         <div class="skin-assign-head">
           <div>
-            <h2 id="skinAssignTitle">给每位同学选皮肤</h2>
-            <p>不花星星，直接给任意同学挑一套装扮；每次选择都会自动保存。</p>
+            <h2 id="skinAssignTitle">已购皮肤切换</h2>
+            <p>只能选择自己买过的皮肤，切换不花星星。想穿新款，请先在上方兑换。每次切换都会自动保存。</p>
           </div>
-          <span class="skin-assign-count">已装扮 ${dressedCount} / ${state.students.length} 人</span>
+          <span class="skin-assign-count">已购 ${ownedTotal} 套<span class="dot">·</span>已穿 ${dressedCount} 人</span>
         </div>
         <div class="skin-assign-grid">${assignRowsHtml}</div>
       </section>
@@ -2624,6 +2680,7 @@
     const devStudent = getStudent(developerStudentId || (state.students[0] && state.students[0].id));
     if (!devStudent) return '';
     const devSkinId = studentSkin(devStudent.id)?.setId || '';
+    const devOwned = ownedSkins(devStudent.id);
     return `<section class="dev-panel" aria-labelledby="devTitle">
       <div class="dev-toolbar">
         <h3 id="devTitle">开发者模式</h3>
@@ -2639,7 +2696,7 @@
         <label class="dev-field">装扮套装
           <select id="devSkinSelect">
             <option value="" ${devSkinId ? '' : 'selected'}>无装扮</option>
-            ${SKIN_SET_LIST.map((item) => `<option value="${esc(item.id)}" ${devSkinId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+            ${devOwned.map((item) => `<option value="${esc(item.id)}" ${devSkinId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
           </select>
         </label>
         <button type="button" class="btn btn--primary btn--small" data-action="save-dev-student">保存修改</button>
@@ -2729,8 +2786,11 @@
     student.points = points;
     const previousSkinId = studentSkin(student.id)?.setId;
     const setId = skinSelect ? skinSelect.value : '';
-    if (setId && SKIN_SETS[setId]) state.skins[student.id] = { setId, ownerId: student.id, at: Date.now() };
-    else if (state.skins) delete state.skins[student.id];
+    if (setId && SKIN_SETS[setId] && ownsSkin(student.id, setId)) {
+      skinRecordFor(student.id).active = setId;
+    } else if (!setId && state.skins && state.skins[student.id]) {
+      state.skins[student.id].active = '';
+    }
     developerStudentId = student.id;
     saveState();
     pointsInput.value = points;
@@ -3041,7 +3101,7 @@
         return;
       }
       if (target.hasAttribute('data-skin-pick')) {
-        assignStudentSkin(target.dataset.student, target.value);
+        switchStudentSkin(target.dataset.student, target.value);
       }
     });
 
