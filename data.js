@@ -173,8 +173,8 @@
    * 栏目标题与价格显示在皮肤库顶部 tab；每款的具体套装仍用各自的 skin id 记录在同学身上。
    */
   const SKIN_CATEGORIES = [
-    { id: 'xmas', name: '圣诞套装', price: 5, skins: ['xmas'] },
-    { id: 'newyear', name: '新年套装', price: 5, skins: ['newyear', 'lantern', 'dragon'] },
+    { id: 'xmas', name: '圣诞套装', price: 5, lastDay: '2027-01-10', skins: ['xmas'] },
+    { id: 'newyear', name: '新年套装', price: 5, lastDay: '2027-02-05', skins: ['newyear', 'lantern', 'dragon'] },
     { id: 'sharingan', name: '写轮眼', price: 5, skins: ['sharingan1', 'sharingan2', 'sharingan3'] }
   ];
 

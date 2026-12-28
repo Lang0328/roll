@@ -1572,6 +1572,18 @@ svg {
   transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
+.skin-tab { flex-wrap: wrap; max-width: 100%; }
+.sale-tag {
+  padding: 3px 7px;
+  border-radius: 6px;
+  font: 800 12px/1.3 var(--font-ui);
+  color: #7a280b;
+  background: #ffda91;
+}
+.sale-tag[data-state="permanent"] { color: #124938; background: #acf0cd; }
+.sale-tag[data-state="ended"] { color: #464653; background: #e4e4ea; }
+.sale-period { margin: 0 0 16px; font-size: 14px; font-weight: 700; line-height: 1.65; }
+
 .skin-tab:hover {
   transform: translate(-1px, -1px);
   background: var(--paper-hi);

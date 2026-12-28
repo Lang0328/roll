@@ -1207,6 +1207,7 @@
     ? DATA.skinCategories.map((cat) => ({
         id: String(cat.id),
         name: String(cat.name || ''),
+        lastDay: cat.lastDay,
         price: Number(cat.price) || 0,
         skins: (Array.isArray(cat.skins) ? cat.skins : []).filter((id) => SKIN_SETS[id])
       })).filter((cat) => cat.skins.length)
@@ -1214,6 +1215,8 @@
   ).map((cat) => ({
     id: cat.id,
     name: cat.name,
+    lastDay: cat.lastDay,
+    endsAt: cat.lastDay ? Date.parse(cat.lastDay + 'T00:00:00+08:00') + 86400000 : Infinity,
     price: cat.price || Math.min.apply(null, cat.skins.map((id) => SKIN_SETS[id].price)),
     skins: cat.skins
   }));
@@ -1222,10 +1225,23 @@
     return SKIN_CATEGORIES.find((cat) => cat.skins.includes(skinId)) || null;
   }
 
-  /** 保证 shopUi 当前分类与套装选择有效；切换班级后会在新班重新从圣诞栏开始。 */
+  // 长时间停留在商店时，跨过截止时间自动更新，不影响已购装扮。
+  let shopTimer;
+  function scheduleShopUpdate(now) {
+    clearTimeout(shopTimer);
+    const next = Math.min(...SKIN_CATEGORIES.map(c => c.endsAt).filter(t => t > now));
+    if (!Number.isFinite(next)) return;
+    shopTimer = setTimeout(() => {
+      if (activeRoute.name !== 'shop') return;
+      if (Date.now() >= next) renderApp({ keepScroll: true });
+      else scheduleShopUpdate(Date.now());
+    }, Math.min(next - now, 2147483647));
+  }
+
+  /** 初次打开优先选可兑换的分类，过期款仍可预览。 */
   function ensureShopSelection() {
     if (!SKIN_SET_LIST.length) return null;
-    if (!SKIN_SETS[shopUi.skinId]) shopUi.skinId = SKIN_SET_LIST[0].id;
+    if (!SKIN_SETS[shopUi.skinId]) shopUi.skinId = SKIN_CATEGORIES.find(c => Date.now() < c.endsAt)?.skins[0] || SKIN_SET_LIST[0].id;
     let category = skinCategoryOf(shopUi.skinId);
     if (!category && shopUi.categoryId) category = SKIN_CATEGORIES.find((cat) => cat.id === shopUi.categoryId) || null;
     if (!category) category = SKIN_CATEGORIES[0] || null;
@@ -1323,6 +1339,11 @@
       showToast(student.name + ' 已经拥有' + set.name + '，可在下方直接切换', { tone: 'warn', icon: 'gift' });
       return;
     }
+    if (Date.now() >= skinCategoryOf(set.id).endsAt) {
+      renderApp({ keepScroll: true });
+      showToast(set.name + ' 兑换已结束，未扣星', { tone: 'warn', icon: 'lock' });
+      return;
+    }
     if (student.points < set.price) {
       showToast('还差 ' + (set.price - student.points) + ' 颗星', { tone: 'warn', icon: 'star' });
       return;
@@ -1390,13 +1411,18 @@
     const selection = ensureShopSelection();
     if (!selection) return '<section class="shop-page"><p class="page-note">还没有可用的皮肤套装。</p></section>';
     const { category, set } = selection;
+    const now = Date.now();
+    scheduleShopUpdate(now);
+    const ended = now >= category.endsAt;
+    const deadline = category.lastDay?.split('-').map(Number);
+    const period = deadline ? `${deadline[0]}年${deadline[1]}月${deadline[2]}日 23:59（北京时间）` : '';
     const student = shopStudent();
     const ownedIds = student ? ownedSkinIds(student.id) : [];
     const ownsSelected = !!student && ownedIds.includes(set.id);
     const hasSkin = ownedIds.length > 0;
     const order = state.students.slice().sort((a, b) =>
       (b.points >= set.price ? 1 : 0) - (a.points >= set.price ? 1 : 0) || b.points - a.points || a.no - b.no);
-    const eligible = order.filter((s) => s.points >= set.price && !ownsSkin(s.id, set.id)).length;
+    const eligible = ended ? 0 : order.filter((s) => s.points >= set.price && !ownsSkin(s.id, set.id)).length;
 
     const studentsHtml = order.map((s) => {
       const on = !!student && s.id === student.id;
@@ -1410,13 +1436,17 @@
 
     const balance = student ? student.points : 0;
     const short = Math.max(0, set.price - balance);
-    const canPay = !!student && !ownsSelected && short === 0;
+    const canPay = !ended && !!student && !ownsSelected && short === 0;
     let summaryLine = '';
     let balanceLine = '';
     if (!student) summaryLine = '还没有同学可以兑换';
     else if (ownsSelected) {
       summaryLine = `<b>${esc(student.name)}</b> 已经拥有${esc(set.name)}（已有 ${ownedIds.length} 套装扮）`;
       balanceLine = '已拥有的款式可以在下方直接切换，不用再花星星';
+    }
+    else if (ended) {
+      summaryLine = `${esc(set.name)}的限时兑换已结束`;
+      balanceLine = '可选择其他开放兑换的皮肤';
     }
     else {
       summaryLine = `<b>${esc(student.name)}</b> 用 <b>${set.price}</b> 颗星换上${esc(set.name)}`;
@@ -1431,6 +1461,7 @@
         <span class="skin-tab-swatch" style="background:${esc(first ? first.color : '#d99a2b')}" aria-hidden="true"></span>
         <span class="skin-tab-name">${esc(cat.name)}</span>
         <span class="skin-tab-price">${cat.price} 星</span>
+        <span class="sale-tag" data-state="${now >= cat.endsAt ? 'ended' : cat.lastDay ? 'limited' : 'permanent'}">${now >= cat.endsAt ? '已结束' : cat.lastDay ? '限时' : '常驻'}</span>
         ${cat.skins.length > 1 ? `<span class="skin-tab-count">${cat.skins.length} 款</span>` : ''}
       </button>`;
     }).join('');
@@ -1460,7 +1491,7 @@
         : `<option value="" ${equipped ? '' : 'selected'}>无装扮</option>` +
           SKIN_SET_LIST.map((item) => ownedIds.includes(item.id)
             ? `<option value="${esc(item.id)}" ${equipped && equipped.setId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`
-            : `<option value="${esc(item.id)}" disabled>${esc(item.name)}（未购买）</option>`).join('');
+            : `<option value="${esc(item.id)}" disabled>${esc(item.name)}（${now >= skinCategoryOf(item.id).endsAt ? '已结束' : '未购买'}）</option>`).join('');
       return `<label class="skin-assign-row${equipped ? ' is-dressed' : ''}${nothingOwned ? ' is-empty' : ''}">
         <span class="shop-student-avatar theme-${s.theme}">${esc(initialOf(s.name))}</span>
         <span class="skin-assign-name">${esc(s.name)}</span>
@@ -1483,6 +1514,7 @@
       </header>
 
       <div class="skin-tabs" role="tablist" aria-label="选择装扮套装">${skinTabsHtml}</div>
+      <p class="sale-period" role="status">${deadline ? `${ended ? '兑换已结束' : '限时兑换'} · 截至 ${period}，已购可永久使用。` : '常驻皮肤 · 随时可兑换，已购可永久使用。'}</p>
       ${variantsHtml}
 
       <div class="shop-grid">
@@ -1517,7 +1549,7 @@
                 <p class="shop-summary-line">${summaryLine}</p>
                 <p class="shop-summary-balance">${balanceLine}</p>
               </div>
-              <button type="button" class="btn btn--primary" data-action="redeem-skin" ${canPay ? '' : 'disabled'}>${icon('gift')} ${ownsSelected ? '已拥有' : '兑换'}</button>
+              <button type="button" class="btn btn--primary" data-action="redeem-skin" ${canPay ? '' : 'disabled'}>${icon('gift')} ${ownsSelected ? '已拥有' : ended ? '已结束' : '兑换'}</button>
             </div>
           </section>
         </div>
