@@ -52,7 +52,7 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  cursor: ew-resize;
+  cursor: pointer;
 }
 
 /* ---------- 后墙 ---------- */
@@ -646,12 +646,6 @@
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
 }
 
-/* Keep the press feedback visible while a touch/pen is held. */
-.claw-key.is-held {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
-}
-
 .claw-key:focus-visible {
   outline-color: var(--cream);
   outline-offset: 3px;
@@ -672,11 +666,6 @@
 }
 
 .claw-key--drop:active {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 var(--red-deep);
-}
-
-.claw-key--drop.is-held {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--red-deep);
 }
@@ -720,8 +709,49 @@
   outline-offset: 3px;
 }
 
+.console-award {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 16px;
+  background: var(--mustard);
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.console-award .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.console-award:hover {
+  background: #e6ad47;
+}
+
+.console-award:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.console-award:focus-visible {
+  outline-color: var(--cream);
+  outline-offset: 3px;
+}
+
 .claw-page.is-busy .claw-controls,
-.claw-page.is-busy .console-refill {
+.claw-page.is-busy .console-refill,
+.claw-page.is-busy .console-award {
   opacity: 0.5;
   pointer-events: none;
 }
@@ -805,6 +835,12 @@
     height: 48px;
     padding: 0 11px;
   }
+
+  .console-award {
+    min-height: 48px;
+    height: 48px;
+    padding: 0 12px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -829,7 +865,13 @@
   }
 
   .console-refill {
-    flex: 1 1 100%;
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+
+  .console-award {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
   }
 
   .console-refill span {

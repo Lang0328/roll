@@ -20,6 +20,9 @@
   }
 
   const STORE_KEY = DATA.storeKey;
+  const BACKUP_KEY = DATA.backupStoreKey || (STORE_KEY + '-backup');
+  const RESCUE_KEY = STORE_KEY + '-rescue';
+  const CLASS_OPTIONS = Array.isArray(DATA.classOptions) && DATA.classOptions.length ? DATA.classOptions : [DATA.defaultClassName];
   const STUDENT_COUNT = 36;
   const CAPSULES = DATA.capsuleMeta || {};
 
@@ -44,8 +47,10 @@
   let activeRoute = { name: 'claw', id: null };
   let rollModal = null;      // { studentId, eventIds, trigger, capsule, phase }
   let settingsModal = null;  // { trigger, confirm, section }
+  let awardModal = null;     // { trigger }
   let developerMode = false;
   let developerStudentId = null;
+  let saveFailed = false;
 
   // ============================================================
   // 1. 基础工具 / 状态 / 本地存储
@@ -118,33 +123,67 @@
   function gachaSvg(capsule, uid, skinId) {
     const meta = capsule || {};
     const xmas = skinId === 'xmas';
-    const top = xmas ? '#d6322b' : (meta.top || '#ffd21f');
-    const bottom = xmas ? '#1f6b4a' : (meta.bottom || '#ff9d00');
+    const newyear = skinId === 'newyear';
+    const lantern = skinId === 'lantern';
+    const dragon = skinId === 'dragon';
+    const skinned = xmas || newyear || lantern || dragon;
+    const top = xmas ? '#d6322b' : newyear ? '#dc3a27' : lantern ? '#f07b2e' : dragon ? '#2f9a76' : (meta.top || '#ffd21f');
+    const bottom = xmas ? '#1f6b4a' : newyear ? '#c82920' : lantern ? '#c93a20' : dragon ? '#1c6f56' : (meta.bottom || '#ff9d00');
     const accent = meta.accent || GACHA_CREAM;
     const emblem = GACHA_EMBLEMS.includes(meta.emblem) ? meta.emblem : 'star';
     const clipId = 'gacha-' + String(uid || meta.key || 'x').replace(/[^a-zA-Z0-9_-]/g, '') + '-clip';
     const shadeId = clipId + '-shade';
     const rimId = clipId + '-rim';
     const ink = GACHA_INK;
-    const loop = xmas
+    const loop = skinned
       ? ''
       : `<circle cx="110" cy="27" r="19" fill="${accent}" stroke="${ink}" stroke-width="8"/><circle cx="110" cy="27" r="6" fill="none" stroke="${ink}" stroke-width="5"/>`;
     const pattern = xmas
       ? `<g fill="${GACHA_CREAM}"><circle cx="62" cy="88" r="4"/><circle cx="86" cy="80" r="3"/><circle cx="110" cy="89" r="4.5"/><circle cx="135" cy="80" r="3"/><circle cx="158" cy="89" r="4"/></g>` +
         `<g fill="none" stroke="${GACHA_CREAM}" stroke-width="4" stroke-linecap="round"><path d="M53 150h18M58 141.3l9 17.4M58 158.7l9-17.4"/><path d="M149 150h18M154 141.3l9 17.4M154 158.7l9-17.4"/><path d="M101 168h18M106 159.3l9 17.4M106 176.7l9-17.4"/></g>` +
         `<g fill="${GACHA_CREAM}"><circle cx="84" cy="160" r="3"/><circle cx="136" cy="160" r="3"/></g>`
+      : newyear
+      ? newyearPattern()
+      : lantern
+      ? lanternPattern()
+      : dragon
+      ? dragonPattern()
       : gachaPattern(meta.pattern, accent);
     const band = xmas
       ? `<rect x="29" y="99" width="162" height="26" rx="13" fill="#2a2f3d" stroke="${ink}" stroke-width="8"/>` +
         `<rect x="84" y="92" width="52" height="40" rx="9" fill="#f2b134" stroke="${ink}" stroke-width="8"/>` +
         `<rect x="98" y="104" width="24" height="16" rx="4" fill="#2a2f3d"/>` +
         `<path d="M110 104v16" stroke="#f2b134" stroke-width="5" stroke-linecap="round"/>`
+      : newyear
+      ? `<rect x="29" y="99" width="162" height="26" rx="13" fill="#f4c24a" stroke="${ink}" stroke-width="8"/>` +
+        `<g fill="none" stroke="#b52a1f" stroke-width="4" stroke-linecap="round"><path d="M48 106l10 12M58 106l-10 12"/><path d="M72 106l10 12M82 106l-10 12"/><path d="M128 106l10 12M138 106l-10 12"/><path d="M152 106l10 12M162 106l-10 12"/></g>` +
+        `<rect x="86" y="92" width="48" height="40" rx="9" fill="#dc3a27" stroke="${ink}" stroke-width="8"/>` +
+        `<circle cx="110" cy="112" r="11" fill="#f4c24a" stroke="${ink}" stroke-width="5"/>` +
+        `<path d="M103 112h14M110 105v14" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/>`
+      : lantern
+      ? `<rect x="29" y="99" width="162" height="26" rx="13" fill="#f4c24a" stroke="${ink}" stroke-width="8"/>` +
+        `<g fill="none" stroke="#c92f1f" stroke-width="4" stroke-linecap="round"><path d="M48 107c6 4 6 10 12 10s6-6 12-10"/><path d="M136 108c6 4 6 10 12 10s6-6 12-10"/></g>` +
+        `<rect x="84" y="92" width="52" height="40" rx="10" fill="#c92f1f" stroke="${ink}" stroke-width="8"/>` +
+        `<path d="M110 100l11 12-11 12-11-12Z" fill="#ffd76a" stroke="#f4c24a" stroke-width="3"/>` +
+        `<path d="M110 124v8" stroke="#f4c24a" stroke-width="4" stroke-linecap="round"/>`
+      : dragon
+      ? `<rect x="29" y="99" width="162" height="26" rx="13" fill="#f4c24a" stroke="${ink}" stroke-width="8"/>` +
+        `<g fill="none" stroke="#1f7a5c" stroke-width="4" stroke-linecap="round"><path d="M44 112c8-10 14-10 22 0s14 10 22 0"/><path d="M132 112c8-10 14-10 22 0s14 10 22 0"/></g>` +
+        `<circle cx="110" cy="112" r="21" fill="#1f7a5c" stroke="${ink}" stroke-width="8"/>` +
+        `<circle cx="110" cy="112" r="10" fill="#ffd76a" stroke="${ink}" stroke-width="5"/>` +
+        `<path d="M104 108c2-4 6-5 9-7" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>`
       : `<rect x="29" y="99" width="162" height="26" rx="13" fill="${accent}" stroke="${ink}" stroke-width="8"/>`;
-    const badge = xmas
+    const badge = skinned
       ? ''
       : `<circle cx="110" cy="112" r="29" fill="${GACHA_CREAM}" stroke="${ink}" stroke-width="8"/><svg x="92" y="94" width="36" height="36" viewBox="0 0 24 24" style="color:${ink}"><use href="#i-${emblem}"/></svg>`;
     const shine = xmas
       ? `<path d="M40 96 C 48 84, 56 78, 66 76" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity="0.5"/>`
+      : newyear
+      ? `<path d="M36 98 C 44 74, 64 56, 92 48" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity="0.55"/>`
+      : lantern
+      ? `<path d="M38 96 C 46 70, 66 54, 94 46" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity="0.55"/>`
+      : dragon
+      ? `<path d="M36 98 C 44 72, 66 54, 94 46" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity="0.5"/>`
       : `<path d="M30 92 C 52 56, 92 41, 128 41" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" opacity="0.72"/>`;
     const hat = xmas
       ? `<g class="gacha-hat">` +
@@ -159,6 +198,55 @@
         `<circle cx="9" cy="4" r="8" fill="#d6322b" stroke="${ink}" stroke-width="4.5"/>` +
         `<circle cx="0" cy="-9" r="8" fill="#d6322b" stroke="${ink}" stroke-width="4.5"/>` +
         `</g></g>`
+      : newyear
+      ? `<g class="gacha-hat gacha-hat--newyear">` +
+        `<path d="M50 60C54 30 82 8 112 10C144 8 172 30 178 60Z" fill="#dc3a27" stroke="${ink}" stroke-width="9" stroke-linejoin="round"/>` +
+        `<path d="M72 42C86 26 110 18 136 24" fill="none" stroke="#ffb36b" stroke-width="7" stroke-linecap="round"/>` +
+        `<circle cx="152" cy="30" r="17" fill="#f4c24a" stroke="${ink}" stroke-width="8"/>` +
+        `<circle cx="152" cy="30" r="6" fill="#dc3a27"/>` +
+        `<path d="M52 46C64 26 84 20 98 22L88 40Z" fill="#f4c24a" stroke="${ink}" stroke-width="6" stroke-linejoin="round"/>` +
+        `<path d="M176 46C164 26 144 20 130 22L140 40Z" fill="#f4c24a" stroke="${ink}" stroke-width="6" stroke-linejoin="round"/>` +
+        `<rect x="42" y="44" width="144" height="32" rx="16" fill="#f4c24a" stroke="${ink}" stroke-width="9"/>` +
+        `<g fill="none" stroke="#dc3a27" stroke-width="5" stroke-linecap="round"><path d="M60 52c8 0 8 8 16 8s8-8 16-8"/><path d="M108 60h40"/><path d="M156 52c8 0 8 8 14 8" opacity="0"/></g>` +
+        `<g class="gacha-bell"><circle cx="112" cy="76" r="15" fill="#f4c24a" stroke="${ink}" stroke-width="8"/><path d="M104 78h16" stroke="${ink}" stroke-width="4" stroke-linecap="round"/><circle cx="112" cy="84" r="3.5" fill="${ink}"/></g>` +
+        `</g>`
+      : lantern
+      ? `<g class="gacha-hat gacha-hat--lantern">` +
+        `<path d="M52 62C56 36 82 18 110 18C138 18 164 36 168 62Z" fill="#f07b2e" stroke="${ink}" stroke-width="9" stroke-linejoin="round"/>` +
+        `<path d="M74 44C86 30 102 24 120 22" fill="none" stroke="#ffd08a" stroke-width="7" stroke-linecap="round"/>` +
+        `<circle cx="110" cy="12" r="11" fill="#ffd76a" stroke="${ink}" stroke-width="8"/>` +
+        `<g fill="none" stroke-linecap="round"><path d="M48 66C38 78 36 88 38 98" stroke="${ink}" stroke-width="8"/><path d="M172 66C182 78 184 88 182 98" stroke="${ink}" stroke-width="8"/>` +
+        `<path d="M48 66C38 78 36 88 38 98" stroke="#f4c24a" stroke-width="4"/><path d="M172 66C182 78 184 88 182 98" stroke="#f4c24a" stroke-width="4"/></g>` +
+        `<g fill="#c92f1f" stroke="${ink}" stroke-width="5"><circle cx="37" cy="105" r="8"/><circle cx="183" cy="105" r="8"/></g>` +
+        `<rect x="42" y="44" width="136" height="32" rx="16" fill="#f4c24a" stroke="${ink}" stroke-width="9"/>` +
+        `<circle cx="110" cy="60" r="12" fill="#c92f1f" stroke="${ink}" stroke-width="7"/>` +
+        `<path d="M104 60h12M110 54v12" stroke="#ffd76a" stroke-width="3.5" stroke-linecap="round"/>` +
+        `</g>`
+      : dragon
+      ? `<g class="gacha-hat gacha-hat--dragon">` +
+        `<g fill="none" stroke-linecap="round">` +
+        `<path d="M70 46C56 38 46 28 42 12M58 34C50 32 44 28 38 22" stroke="${ink}" stroke-width="13"/>` +
+        `<path d="M150 46C164 38 174 28 178 12M162 34C170 32 176 28 182 22" stroke="${ink}" stroke-width="13"/>` +
+        `<path d="M70 46C56 38 46 28 42 12M58 34C50 32 44 28 38 22" stroke="#f4c24a" stroke-width="7"/>` +
+        `<path d="M150 46C164 38 174 28 178 12M162 34C170 32 176 28 182 22" stroke="#f4c24a" stroke-width="7"/>` +
+        `</g>` +
+        `<path d="M52 62C56 36 82 18 110 18C138 18 164 36 168 62Z" fill="#2f9a76" stroke="${ink}" stroke-width="9" stroke-linejoin="round"/>` +
+        `<path d="M74 44C88 28 108 22 130 24" fill="none" stroke="#7fe0bb" stroke-width="7" stroke-linecap="round"/>` +
+        `<rect x="42" y="44" width="136" height="32" rx="16" fill="#f4c24a" stroke="${ink}" stroke-width="9"/>` +
+        `<circle cx="110" cy="60" r="12" fill="#1f7a5c" stroke="${ink}" stroke-width="7"/>` +
+        `<circle cx="110" cy="60" r="5" fill="#ffd76a"/>` +
+        `<g fill="none" stroke="#ffd76a" stroke-width="4" stroke-linecap="round"><path d="M60 68C50 76 46 86 48 96"/><path d="M160 68C170 76 174 86 172 96"/></g>` +
+        `</g>`
+      : '';
+    const marks = newyear
+      ? `<g class="gacha-firework" fill="none" stroke="${GACHA_CREAM}" stroke-width="4" stroke-linecap="round">` +
+        `<path d="M58 168l-8-8M58 168l8-8M58 168l-8 6M58 168l8 6M58 168v-11"/><path d="M164 162l-8-8M164 162l8-8M164 162l-8 6M164 162l8 6M164 162v-11"/>` +
+        `</g>` +
+        `<g fill="#f4c24a"><circle cx="84" cy="178" r="3"/><circle cx="136" cy="178" r="3"/><circle cx="152" cy="88" r="3.5"/><circle cx="68" cy="88" r="3.5"/></g>`
+      : lantern
+      ? lanternMarks()
+      : dragon
+      ? dragonMarks()
       : '';
     return `<svg class="gacha-svg" viewBox="0 0 220 220" aria-hidden="true" focusable="false">
       <defs>
@@ -182,6 +270,7 @@
           ${pattern}
           ${band}
           ${badge}
+          ${marks}
         </g>
         ${shine}
         <path d="M68 180 C 90 192, 132 192, 154 178" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity="0.22"/>
@@ -192,6 +281,58 @@
       <circle cx="110" cy="112" r="82" fill="none" stroke="${ink}" stroke-width="9"/>
       ${hat}
     </svg>`;
+  }
+
+  /** 新年套装涂装：金色烟花、菱形炮仗与祥云小点，全为手绘 SVG。 */
+  function newyearPattern() {
+    const spark = (x, y, r) => `<path d="M${x} ${y - r}L${x + r * 0.28} ${y - r * 0.28}L${x + r} ${y}L${x + r * 0.28} ${y + r * 0.28}L${x} ${y + r}L${x - r * 0.28} ${y + r * 0.28}L${x - r} ${y}L${x - r * 0.28} ${y - r * 0.28}Z" fill="#f7cf63"/>`;
+    return `<g fill="none" stroke="#f7cf63" stroke-width="3.5" stroke-linecap="round">` +
+      `<path d="M40 82l-9-9M40 82l9-9M40 82l-9 9M40 82l9 9"/><path d="M178 82l-9-9M178 82l9-9M178 82l-9 9M178 82l9 9"/>` +
+      `</g>` +
+      `<g>${spark(44, 70, 7)}${spark(176, 70, 7)}${spark(64, 92, 4)}${spark(156, 92, 4)}${spark(90, 68, 4)}${spark(132, 68, 4)}${spark(110, 82, 5)}</g>` +
+      `<g fill="#f7cf63" fill-opacity="0.85"><path d="M54 146l7 7-7 7-7-7Z"/><path d="M166 146l7 7-7 7-7-7Z"/><path d="M90 186l6 6-6 6-6-6Z"/><path d="M130 186l6 6-6 6-6-6Z"/><circle cx="72" cy="170" r="3.5"/><circle cx="148" cy="170" r="3.5"/><circle cx="110" cy="178" r="4"/></g>`;
+  }
+
+  /** 灯笼套装涂装：橙红底上挂满金色小灯笼与红流苏。 */
+  function lanternPattern() {
+    const lantern = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})">` +
+      `<path d="M0 -22v-5" stroke="#ffd76a" stroke-width="3.5" stroke-linecap="round"/>` +
+      `<rect x="-9" y="-21" width="18" height="6" rx="2" fill="#f4c24a"/>` +
+      `<ellipse cx="0" cy="0" rx="13" ry="16" fill="#ffd76a"/>` +
+      `<path d="M-6 -14C-10 -5-10 5-6 14M6 -14C10 -5 10 5 6 14" fill="none" stroke="#c92f1f" stroke-width="2.6"/>` +
+      `<rect x="-9" y="15" width="18" height="6" rx="2" fill="#f4c24a"/>` +
+      `<path d="M0 21v10M-4 26v5M4 26v5" stroke="#ffd76a" stroke-width="2.8" stroke-linecap="round"/>` +
+      `</g>`;
+    return `<g>${lantern(62, 86, 0.86)}${lantern(158, 86, 0.86)}${lantern(110, 78, 0.66)}${lantern(86, 160, 0.8)}${lantern(136, 160, 0.8)}</g>` +
+      `<g fill="#ffd76a" opacity="0.85"><circle cx="38" cy="128" r="3"/><circle cx="182" cy="128" r="3"/><circle cx="46" cy="168" r="2.6"/><circle cx="174" cy="168" r="2.6"/></g>`;
+  }
+
+  /** 舞龙套装涂装：碧绿底上铺满金鳞。 */
+  function dragonPattern() {
+    let scales = '';
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 8; col++) {
+        const x = 22 + col * 26 + (row % 2 ? 13 : 0);
+        const y = 100 + row * 17;
+        scales += `<path d="M${x} ${y}q13-14 26 0"/>`;
+      }
+    }
+    const spark = (x, y, r) => `<path d="M${x} ${y - r}L${x + r * 0.3} ${y - r * 0.3}L${x + r} ${y}L${x + r * 0.3} ${y + r * 0.3}L${x} ${y + r}L${x - r * 0.3} ${y + r * 0.3}L${x - r} ${y}L${x - r * 0.3} ${y - r * 0.3}Z" fill="#ffd76a"/>`;
+    return `<g fill="none" stroke="#ffd76a" stroke-width="3" stroke-linecap="round" opacity="0.62">${scales}</g>` +
+      `<g>${spark(58, 78, 6)}${spark(162, 78, 6)}${spark(110, 70, 4.5)}${spark(84, 88, 3.5)}${spark(136, 88, 3.5)}</g>` +
+      `<g fill="#ffd76a" opacity="0.85"><circle cx="44" cy="144" r="3"/><circle cx="176" cy="144" r="3"/></g>`;
+  }
+
+  /** 灯笼套装饰带外的小祥云与金点。 */
+  function lanternMarks() {
+    return `<g fill="none" stroke="#ffd76a" stroke-width="3.6" stroke-linecap="round"><path d="M44 176c8-11 22-7 24 2c1 8-9 12-14 7"/><path d="M146 180c8-11 22-7 24 2c1 8-9 12-14 7"/></g>` +
+      `<g fill="#ffd76a"><circle cx="76" cy="186" r="3"/><circle cx="144" cy="142" r="3"/><circle cx="38" cy="96" r="3"/><circle cx="182" cy="96" r="3"/></g>`;
+  }
+
+  /** 舞龙套装饰带外的小云纹与金点。 */
+  function dragonMarks() {
+    return `<g fill="none" stroke="#ffd76a" stroke-width="4" stroke-linecap="round"><path d="M36 90c8-12 22-10 24 0c2 8-10 12-14 6"/><path d="M160 90c8-12 22-10 24 0c2 8-10 12-14 6"/></g>` +
+      `<g fill="#ffd76a"><circle cx="70" cy="188" r="3.5"/><circle cx="110" cy="190" r="3"/><circle cx="150" cy="188" r="3.5"/></g>`;
   }
 
   function makeEvent(type, delta, note) {
@@ -268,6 +409,7 @@
                 ts: Number(e.ts)
               };
               if (legacy) event.legacy = true;
+              if (type === 'skin' && SKIN_SETS[String(e.skinId || '')]) event.skinId = String(e.skinId);
               const capsuleKey = e.capsuleKey;
               if (typeof capsuleKey === 'string' && Object.prototype.hasOwnProperty.call(CAPSULES, capsuleKey)) {
                 event.capsuleKey = capsuleKey;
@@ -303,24 +445,70 @@
     };
   }
 
+  function rescueRaw(raw) {
+    try { if (raw) localStorage.setItem(RESCUE_KEY, raw); } catch (err) { /* 另存失败不阻塞读取 */ }
+  }
+
+  function readStored(key) {
+    let raw = null;
+    try { raw = localStorage.getItem(key); } catch (err) { return null; }
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      const normalized = normalizeLoaded(parsed);
+      if (!normalized) { rescueRaw(raw); return null; }
+      return { state: normalized, savedAt: Number(parsed.savedAt) || 0 };
+    } catch (err) {
+      rescueRaw(raw);
+      return null;
+    }
+  }
+
   function loadState() {
-    const keys = [STORE_KEY].concat(Array.isArray(DATA.legacyStoreKeys) ? DATA.legacyStoreKeys : []);
-    for (let i = 0; i < keys.length; i++) {
-      try {
-        const raw = localStorage.getItem(keys[i]);
-        if (raw) {
-          const normalized = normalizeLoaded(JSON.parse(raw));
-          if (normalized) return normalized;
-        }
-      } catch (err) { /* 读取失败时继续尝试下一份存档 */ }
+    const primary = readStored(STORE_KEY);
+    const backup = readStored(BACKUP_KEY);
+    // 主存档和备份都在时取较新的一份；主存档损坏时自然回退到备份。
+    if (primary && backup) return primary.savedAt >= backup.savedAt ? primary.state : backup.state;
+    if (primary) return primary.state;
+    if (backup) return backup.state;
+    const legacyKeys = Array.isArray(DATA.legacyStoreKeys) ? DATA.legacyStoreKeys : [];
+    for (let i = 0; i < legacyKeys.length; i++) {
+      const legacy = readStored(legacyKeys[i]);
+      if (legacy) return legacy.state;
     }
     return createSeedState();
   }
 
-  function saveState() {
+  /**
+   * 每次加星/换肤/点名后立刻保存：主存档写入后回读校验，再写一份备份。
+   * 主存档写不进去时退回备份并提示老师；页面隐藏/关闭时再兜底保存一次。
+   */
+  function saveState(options = {}) {
+    if (!state) return false;
+    let payload = '';
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
-    } catch (err) { /* 浏览器禁用存储时，本次会话仍可正常使用 */ }
+      state.savedAt = Date.now();
+      payload = JSON.stringify(state);
+      localStorage.setItem(STORE_KEY, payload);
+      if (localStorage.getItem(STORE_KEY) !== payload) throw new Error('readback mismatch');
+      try { localStorage.setItem(BACKUP_KEY, payload); } catch (backupErr) { /* 主存档已写入，备份失败不阻塞 */ }
+      if (saveFailed) {
+        saveFailed = false;
+        if (!options.silent) showToast('数据已恢复保存', { tone: 'success', icon: 'check' });
+      }
+      return true;
+    } catch (err) {
+      if (!saveFailed) {
+        saveFailed = true;
+        if (!options.silent) {
+          showToast('保存失败：浏览器存储不可用，请检查隐私模式或存储空间', { tone: 'warn', icon: 'lock', duration: 5000 });
+        }
+      }
+      if (payload) {
+        try { localStorage.setItem(BACKUP_KEY, payload); } catch (backupErr) { /* ignore */ }
+      }
+      return false;
+    }
   }
 
   function getStudent(id) {
@@ -490,9 +678,12 @@
     const tone = options.tone || 'dark';
     const iconName = options.icon || 'sparkle';
     const action = options.action || null;
+    const key = options.key || '';
     if (options.replace) toastRoot.innerHTML = '';
+    if (key) $$('.toast[data-toast-key="' + key + '"]', toastRoot).forEach((old) => old.remove());
     const toast = document.createElement('div');
     toast.className = 'toast toast--' + tone + (action ? ' toast--action' : '');
+    if (key) toast.dataset.toastKey = key;
     toast.setAttribute('role', tone === 'warn' ? 'alert' : 'status');
     const actionHtml = action
       ? '<button type="button" class="toast-action" data-action="' + esc(action.action) + '">' + icon(action.icon || 'undo') + '<span>' + esc(action.label || '撤销') + '</span></button>'
@@ -520,16 +711,18 @@
   function closeModal(options = {}) {
     const hadRoll = rollModal;
     const hadSettings = settingsModal;
+    const hadAward = awardModal;
     const pending = hadRoll && hadRoll.phase === 'pending';
     rollModal = null;
     settingsModal = null;
+    awardModal = null;
     if (hadSettings) developerMode = false;
     if (modalRoot) modalRoot.innerHTML = '';
     document.body.classList.remove('modal-open');
     if (machine) {
       machine.paused = false;
-      machine.keys.clear();
-      machine.hold = 0;
+      machine.dragging = false;
+      machine.dragId = null;
     }
     if (hadRoll) {
       if (pending) {
@@ -553,6 +746,10 @@
       if (options.fromNav || options.silent) return;
       if (hadSettings.trigger && hadSettings.trigger.isConnected) focusElement(hadSettings.trigger);
       else focusElement($('.settings-trigger'));
+    } else if (hadAward) {
+      if (options.fromNav || options.silent) return;
+      if (hadAward.trigger && hadAward.trigger.isConnected) focusElement(hadAward.trigger);
+      else focusElement($('#dropClawBtn', appEl));
     }
   }
 
@@ -664,7 +861,7 @@
     ].map((s) => `<span class="bg-star ${s.cls}">${icon(s.icon)}</span>`).join('');
     return `<section class="claw-page" aria-label="星斗抓抓机">
       <div class="claw-cabinet">
-        <div class="claw-scene" id="clawScene" data-drop="ready" role="group" tabindex="-1" aria-label="扭蛋机台：拖动玻璃或按方向键移动抓爪，按空格或点击下爪抓取" aria-keyshortcuts="ArrowLeft ArrowRight Space">
+        <div class="claw-scene" id="clawScene" data-drop="ready" role="group" tabindex="-1" aria-label="扭蛋机台：点击玻璃任意位置移动抓爪，按空格或点击下爪抓取" aria-keyshortcuts="Space">
           <div class="claw-backdrop" aria-hidden="true">
             ${glassLightsHtml()}
             <div class="wall-sign"><b>抓中扭蛋</b><i>就是点名</i></div>
@@ -709,11 +906,10 @@
             <p class="console-count">${esc(state.className)}<span class="dot">·</span>今日已点 <b data-stat="today-called">${called}</b> / ${STUDENT_COUNT} 人<span class="dot">·</span>全班共 <b data-stat="total-points">${total}</b> 颗星</p>
           </div>
           <div class="claw-controls" role="group" aria-label="抓爪操控">
-            <button type="button" class="claw-key" data-claw-move="-1" aria-label="按住向左移动抓爪">${icon('arrow-left')}</button>
             <button type="button" class="claw-key claw-key--drop" id="dropClawBtn" data-action="drop-claw" aria-label="下爪抓取（空格）">${icon('claw')}<span>下爪</span></button>
-            <button type="button" class="claw-key" data-claw-move="1" aria-label="按住向右移动抓爪">${icon('arrow-right')}</button>
           </div>
           <button type="button" class="console-refill" data-action="reshuffle-cast">${icon('dice')}<span>换一批</span></button>
+          <button type="button" class="console-award" data-action="open-award" aria-label="打开加分名单">${icon('plus')}<span>加分</span></button>
         </div>
       </div>
     </section>`;
@@ -732,7 +928,8 @@
 
   function historyRowHtml(event) {
     const type = event.type;
-    const title = { roll: '抓中扭蛋', correct: '回答正确', wrong: '回答错误', award: '老师奖励', task: '小任务', skin: '兑换圣诞套装' }[type] || '老师奖励';
+    const skinTitle = event.skinId && SKIN_SETS[event.skinId] ? '兑换' + SKIN_SETS[event.skinId].name : '兑换装扮';
+    const title = { roll: '抓中扭蛋', correct: '回答正确', wrong: '回答错误', award: '老师奖励', task: '小任务', skin: skinTitle }[type] || '老师奖励';
     const iconName = { roll: 'claw', correct: 'check', wrong: 'close', award: 'gift', task: 'book', skin: 'gift' }[type] || 'star';
     const capsule = event.capsuleKey ? CAPSULES[event.capsuleKey] : null;
     const note = historyCleanNote(type, event.note);
@@ -861,16 +1058,16 @@
     const prev = all[(idx - 1 + all.length) % all.length];
     const next = all[(idx + 1) % all.length];
     const countText = student.history.length > HISTORY_LIMIT ? '最近 ' + HISTORY_LIMIT + ' 条' : student.history.length + ' 条';
-    const set = SKIN_SETS.xmas;
     const owned = ownedSkins(student.id);
+    const minPrice = SKIN_SET_LIST.length ? Math.min.apply(null, SKIN_SET_LIST.map((s) => s.price)) : 0;
     const skinsHtml = owned.length
       ? `<div class="player-skins">
           <span class="player-skins-label">已换 ${owned.length} 套装扮</span>
-          <div class="player-skins-list"><span class="player-skin" title="${esc(set.name)}">${capsuleMarkup('cola', 'profile-' + student.id, set.id)}</span></div>
+          <div class="player-skins-list">${owned.map((set, i) => `<span class="player-skin" title="${esc(set.name)}">${capsuleMarkup('cola', 'profile-' + student.id + '-' + i, set.id)}</span>`).join('')}</div>
         </div>`
       : `<div class="player-skins player-skins--empty">
-          <span class="player-skins-label">${student.points >= set.price ? '星星够换装扮了' : '攒够 ' + set.price + ' 颗星可以换装扮'}</span>
-          ${student.points >= set.price ? '<a class="player-skins-link" href="#/shop">去皮肤库</a>' : ''}
+          <span class="player-skins-label">${student.points >= minPrice ? '星星够换装扮了' : '攒够 ' + minPrice + ' 颗星可以换装扮'}</span>
+          ${student.points >= minPrice ? '<a class="player-skins-link" href="#/shop">去皮肤库</a>' : ''}
         </div>`;
     return `<section class="profile-page" aria-labelledby="profileName">
       <div class="profile-bar">
@@ -919,14 +1116,19 @@
   }
 
   // ---------- 皮肤：装扮查询与兑换 ----------
+  const SKIN_SET_LIST = Object.keys(SKIN_SETS).map((id) => SKIN_SETS[id]);
+
   function ownedSkins(studentId) {
     const id = String(studentId);
-    return state.skins && state.skins[id] ? [id] : [];
+    const record = state.skins && state.skins[id];
+    const set = record && SKIN_SETS[record.setId];
+    return set ? [set] : [];
   }
 
   function studentSkin(studentId) {
     const id = String(studentId || '');
-    return (state.skins && state.skins[id]) || null;
+    const record = state.skins && state.skins[id];
+    return record && SKIN_SETS[record.setId] ? record : null;
   }
 
   function capsuleLabel(key) {
@@ -946,10 +1148,10 @@
   }
 
   function redeemSkin() {
-    const set = SKIN_SETS.xmas;
     const student = shopStudent();
-    if (!student) return;
-    if (state.skins[student.id]) {
+    const set = SKIN_SETS[shopUi.skinId];
+    if (!student || !set) return;
+    if (studentSkin(student.id)) {
       showToast(student.name + ' 已经有一套装扮了', { tone: 'warn', icon: 'gift' });
       return;
     }
@@ -959,6 +1161,7 @@
     }
     student.points -= set.price;
     const event = makeEvent('skin', -set.price, '');
+    event.skinId = set.id;
     student.history.push(event);
     state.skins[student.id] = { setId: set.id, ownerId: student.id, at: Date.now() };
     lastJudgedRoll = null;
@@ -967,6 +1170,28 @@
     renderApp({ keepScroll: true });
     confetti.fire({ count: 70 });
     showToast(student.name + ' 换上了' + set.name, { tone: 'success', icon: 'gift' });
+  }
+
+  /** 皮肤页的「给每位同学选皮肤」：老师可以直接为任意同学指定一套装扮，不扣星星。 */
+  function assignStudentSkin(studentId, setId) {
+    const student = getStudent(studentId);
+    if (!student) return;
+    const nextId = setId && SKIN_SETS[setId] ? setId : '';
+    const current = studentSkin(student.id);
+    if ((current ? current.setId : '') === nextId) return;
+    if (nextId) state.skins[student.id] = { setId: nextId, ownerId: student.id, at: Date.now() };
+    else if (state.skins) delete state.skins[student.id];
+    const saved = saveState();
+    if (saved) {
+      showToast(student.name + (nextId ? ' 换上了' + SKIN_SETS[nextId].name : ' 换回了基础装扮'), {
+        tone: 'success',
+        icon: 'gift',
+        key: 'skin-assign',
+        duration: 2000
+      });
+    }
+    renderApp({ keepScroll: true });
+    focusElement($(`[data-skin-pick][data-student="${student.id}"]`));
   }
 
   function notFoundHtml() {
@@ -978,9 +1203,12 @@
   }
 
   function shopViewHtml() {
-    const set = SKIN_SETS.xmas;
+    if (!shopUi.skinId || !SKIN_SETS[shopUi.skinId]) shopUi.skinId = SKIN_SET_LIST[0] && SKIN_SET_LIST[0].id;
+    const set = SKIN_SETS[shopUi.skinId];
     const student = shopStudent();
-    const hasSkin = !!(student && state.skins[student.id]);
+    const ownedSet = student && studentSkin(student.id);
+    const hasSkin = !!ownedSet;
+    const ownAnother = hasSkin && ownedSet.setId !== set.id;
     const order = state.students.slice().sort((a, b) =>
       (b.points >= set.price ? 1 : 0) - (a.points >= set.price ? 1 : 0) || b.points - a.points || a.no - b.no);
     const eligible = order.filter((s) => s.points >= set.price).length;
@@ -1001,11 +1229,34 @@
     let summaryLine = '';
     let balanceLine = '';
     if (!student) summaryLine = '还没有同学可以兑换';
-    else if (hasSkin) summaryLine = `<b>${esc(student.name)}</b> 已经换过${esc(set.name)}`;
+    else if (hasSkin && !ownAnother) summaryLine = `<b>${esc(student.name)}</b> 已经换过${esc(set.name)}`;
+    else if (ownAnother) summaryLine = `<b>${esc(student.name)}</b> 已换过${esc(ownedSet.name)}，每位同学最多一套装扮`;
     else {
       summaryLine = `<b>${esc(student.name)}</b> 用 <b>${set.price}</b> 颗星换上${esc(set.name)}`;
       balanceLine = short > 0 ? `还差 ${short} 颗星` : `现有 ${balance} 颗星，换完还剩 ${balance - set.price} 颗`;
     }
+
+    const skinTabsHtml = SKIN_SET_LIST.map((item) => `<button type="button" class="skin-tab${item.id === set.id ? ' is-selected' : ''}" data-action="shop-pick-skin" data-skin="${esc(item.id)}" aria-pressed="${item.id === set.id}">
+      <span class="skin-tab-swatch" style="background:${esc(item.color)}" aria-hidden="true"></span>
+      <span class="skin-tab-name">${esc(item.name)}</span>
+      <span class="skin-tab-price">${item.price} 星</span>
+    </button>`).join('');
+
+    const dressedCount = state.students.filter((s) => studentSkin(s.id)).length;
+    const assignRowsHtml = state.students.map((s) => {
+      const equipped = studentSkin(s.id);
+      return `<label class="skin-assign-row${equipped ? ' is-dressed' : ''}">
+        <span class="shop-student-avatar theme-${s.theme}">${esc(initialOf(s.name))}</span>
+        <span class="skin-assign-name">${esc(s.name)}</span>
+        <span class="skin-assign-pick">
+          <select data-skin-pick data-student="${s.id}" aria-label="${esc(s.name)} 的皮肤">
+            <option value="" ${equipped ? '' : 'selected'}>无装扮</option>
+            ${SKIN_SET_LIST.map((item) => `<option value="${esc(item.id)}" ${equipped && equipped.setId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+          </select>
+          ${icon('chevron-down', 'select-chevron')}
+        </span>
+      </label>`;
+    }).join('');
 
     return `<section class="shop-page" aria-label="皮肤库">
       <header class="page-head">
@@ -1013,11 +1264,13 @@
           <p class="eyebrow">积分兑换</p>
           <h1>皮肤库</h1>
         </div>
-        <p class="page-note">攒够星星就能给同学换一套装扮。<br>装扮只是好看，不影响点名。</p>
+        <p class="page-note">攒够星星就能给同学换一套装扮；也可以在下方直接为每位同学挑选皮肤。<br>装扮只是好看，不影响点名。</p>
       </header>
 
+      <div class="skin-tabs" role="tablist" aria-label="选择装扮套装">${skinTabsHtml}</div>
+
       <div class="shop-grid">
-        <aside class="skin-card">
+        <aside class="skin-card" data-skin="${esc(set.id)}">
           <div class="skin-preview">
             <span class="skin-preview-disc" aria-hidden="true"></span>
             <div class="skin-preview-capsule">${capsuleMarkup('cola', 'shop-preview', set.id)}</div>
@@ -1038,7 +1291,7 @@
           </section>
           <section class="shop-step">
             <h3><span class="step-no">2</span>确认装扮对象<small>装扮属于选中的同学，不对应具体花色</small></h3>
-            <div class="shop-owner-note">${student ? esc(student.name) + ' 会拥有这套圣诞装扮' : '先在上面选择一位同学'}</div>
+            <div class="shop-owner-note">${student ? esc(student.name) + ' 会拥有这套' + esc(set.name.replace(/套装$/, '')) + '装扮' : '先在上面选择一位同学'}</div>
           </section>
           <section class="shop-step shop-step--pay">
             <h3><span class="step-no">3</span>确认兑换</h3>
@@ -1053,11 +1306,22 @@
           </section>
         </div>
       </div>
+
+      <section class="skin-assign" aria-labelledby="skinAssignTitle">
+        <div class="skin-assign-head">
+          <div>
+            <h2 id="skinAssignTitle">给每位同学选皮肤</h2>
+            <p>不花星星，直接给任意同学挑一套装扮；每次选择都会自动保存。</p>
+          </div>
+          <span class="skin-assign-count">已装扮 ${dressedCount} / ${state.students.length} 人</span>
+        </div>
+        <div class="skin-assign-grid">${assignRowsHtml}</div>
+      </section>
     </section>`;
   }
 
   function renderApp(options = {}) {
-    if (rollModal || (settingsModal && !options.keepSettings)) closeModal({ fromNav: true, silent: true });
+    if (rollModal || awardModal || (settingsModal && !options.keepSettings)) closeModal({ fromNav: true, silent: true });
     cleanupMachine();
     activeRoute = parseRoute(location.hash);
     updateNav(activeRoute);
@@ -1481,8 +1745,6 @@
     if (hold) hold.innerHTML = '';
     m.holding = null;
     if (full) {
-      m.keys.clear();
-      m.hold = 0;
       m.dragging = false;
       m.dragId = null;
       $$('.pile-capsule.is-target', m.field).forEach((node) => {
@@ -1542,9 +1804,6 @@
       dragging: false,
       dragId: null,
       dragX: 0,
-      hold: 0,
-      holdId: null,
-      keys: new Set(),
       timers: [],
       active: true,
       dead: false,
@@ -1586,7 +1845,7 @@
       m.dragX = clampValue(((event.clientX - rect.left) / rect.width) * m.W, m.minX, m.maxX);
     };
     scene.addEventListener('pointerdown', (event) => {
-      if (machine !== m || m.busy || m.paused || rollModal || settingsModal) return;
+      if (machine !== m || m.busy || m.paused || rollModal || settingsModal || awardModal) return;
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       pointToClaw(event);
       m.dragging = true;
@@ -1637,11 +1896,9 @@
   function dropClaw() {
     const m = machine;
     if (!m || !m.active || m.busy || m.paused) return;
-    if (rollModal || settingsModal || activeRoute.name !== 'claw') return;
+    if (rollModal || settingsModal || awardModal || activeRoute.name !== 'claw') return;
     if (Date.now() - lastJudgeAt < 380) return;
     m.busy = true;
-    m.hold = 0;
-    m.keys.clear();
     m.dragging = false;
     const page = appEl.querySelector('.claw-page');
     if (page) page.classList.add('is-busy');
@@ -1932,15 +2189,10 @@
     m.lastTs = ts;
     const dt = clampValue(Number.isFinite(elapsed) ? elapsed : 0.016, 0, 0.1);
     if (!m.paused) updateDropIn(performance.now(), dt);
-    if (!m.paused && !m.busy && !rollModal && !settingsModal) {
-      let dir = 0;
-      if (m.keys.has(-1) || m.hold === -1) dir -= 1;
-      if (m.keys.has(1) || m.hold === 1) dir += 1;
+    if (!m.paused && !m.busy && !rollModal && !settingsModal && !awardModal) {
       if (m.dragging) {
         m.clawX += (m.dragX - m.clawX) * Math.min(1, dt * 22);
         m.clawX = clampValue(m.clawX, m.minX, m.maxX);
-      } else if (dir !== 0) {
-        m.clawX = clampValue(m.clawX + dir * m.W * 0.62 * dt, m.minX, m.maxX);
       }
     }
     if (!m.paused) stepPhysics(dt);
@@ -2005,7 +2257,7 @@
     const sub = isPending
       ? '老师来判定'
       : phase === 'correct' ? '星星 +1' : '不扣分，下次再来';
-    const capsuleHtml = `<div class="roll-capsule roll-capsule--${phase}${skinSet ? ' is-skinned' : ''}">${capsuleMarkup(key, 'roll-' + key, skinId)}${skinSet ? `<span class="roll-skin-badge">${esc(skinSet.name)}</span>` : ''}</div>`;
+    const capsuleHtml = `<div class="roll-capsule roll-capsule--${phase}${skinSet ? ' is-skinned' : ''}">${capsuleMarkup(key, 'roll-' + key, skinId)}${skinSet ? `<span class="roll-skin-badge" data-skin="${esc(skinSet.id)}">${esc(skinSet.name)}</span>` : ''}</div>`;
     const avatarHtml = isPending ? '' : `<span class="roll-avatar theme-${student.theme}">${esc(initialOf(student.name))}</span>`;
     const actionsHtml = isPending
       ? `<button type="button" class="btn btn--primary btn--wide" data-action="judge-correct">${icon('check')} 回答正确</button>
@@ -2112,7 +2364,7 @@
   }
 
   function reshuffleCast() {
-    if (activeRoute.name !== 'claw' || rollModal || settingsModal) return;
+    if (activeRoute.name !== 'claw' || rollModal || settingsModal || awardModal) return;
     if (machine && (machine.busy || machine.paused)) return;
     forgetLastJudgedRoll();
     lastJudgeAt = 0;
@@ -2123,6 +2375,82 @@
       showToast('正在打乱扭蛋池', { tone: 'dark', icon: 'dice', duration: 1300 });
     } else {
       renderApp({ keepScroll: true });
+    }
+  }
+
+  // ---------- 加分名单：点一下 +1 颗星 ----------
+
+  function awardModalHtml() {
+    const rows = state.students.map((student) => {
+      const equipped = studentSkin(student.id);
+      const equippedName = equipped && SKIN_SETS[equipped.setId] ? SKIN_SETS[equipped.setId].name : '';
+      return `<button type="button" class="award-student" data-action="award-student" data-student="${student.id}" aria-label="给 ${esc(student.name)} 加 1 颗星，当前 ${student.points} 颗">
+        <span class="shop-student-avatar theme-${student.theme}">${esc(initialOf(student.name))}</span>
+        <span class="award-student-copy">
+          <span class="shop-student-name">${esc(student.name)}</span>
+          <span class="award-student-stars">${icon('star')} <b data-award-points="${student.id}">${student.points}</b> 颗${equippedName ? `<span class="award-student-skin">${esc(equippedName)}</span>` : ''}</span>
+        </span>
+        <span class="award-plus">${icon('plus')}<span>+1</span></span>
+      </button>`;
+    }).join('');
+    return `<div class="modal-overlay award-overlay">
+      <div class="modal award-modal" role="dialog" aria-modal="true" aria-labelledby="awardTitle" aria-describedby="awardHint" tabindex="-1">
+        <div class="modal-head">
+          <h2 id="awardTitle" tabindex="0">加分名单</h2>
+          <button type="button" class="modal-close" data-action="close-modal" aria-label="关闭加分名单">${icon('close')}</button>
+        </div>
+        <p class="award-hint" id="awardHint">${icon('plus')} 点一下同学，立即 +1 颗星；可以连续点，每一次都会立刻保存。</p>
+        <div class="award-list" role="group" aria-label="选择加分的同学">${rows}</div>
+        <div class="modal-foot award-foot">
+          <span class="award-foot-note">共 ${state.students.length} 位同学<span class="dot">·</span>当前共 <b data-award-total>${totalPoints()}</b> 颗星<span class="dot">·</span><span class="award-save-state" data-award-save>已自动保存</span></span>
+          <button type="button" class="btn btn--primary" data-action="close-modal">${icon('check')} 完成</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function openAwardModal(trigger) {
+    if (rollModal || settingsModal || awardModal) return;
+    if (machine && (machine.busy || machine.paused)) return;
+    if (machine) {
+      machine.paused = true;
+      machine.dragging = false;
+      machine.dragId = null;
+    }
+    awardModal = { trigger: trigger || document.activeElement };
+    if (!modalRoot) return;
+    modalRoot.innerHTML = awardModalHtml();
+    document.body.classList.add('modal-open');
+    focusElement(modalRoot.querySelector('.award-student') || modalRoot.querySelector('.modal'));
+  }
+
+  function awardStudent(studentId) {
+    const student = getStudent(studentId);
+    if (!student) return;
+    const event = makeEvent('award', 1, '');
+    student.history.push(event);
+    student.points = Math.max(0, student.points + 1);
+    const saved = saveState();
+    syncHeaderStats();
+    const pointsEl = modalRoot ? modalRoot.querySelector(`[data-award-points="${student.id}"]`) : null;
+    if (pointsEl) pointsEl.textContent = String(student.points);
+    const totalEl = modalRoot ? modalRoot.querySelector('[data-award-total]') : null;
+    if (totalEl) totalEl.textContent = String(totalPoints());
+    const btn = modalRoot ? modalRoot.querySelector(`[data-action="award-student"][data-student="${student.id}"]`) : null;
+    if (btn) {
+      btn.setAttribute('aria-label', '给 ' + student.name + ' 加 1 颗星，当前 ' + student.points + ' 颗');
+      btn.classList.remove('is-flash');
+      void btn.offsetWidth;
+      btn.classList.add('is-flash');
+      window.setTimeout(() => { if (btn.isConnected) btn.classList.remove('is-flash'); }, 420);
+    }
+    if (saved) {
+      const saveEl = modalRoot ? modalRoot.querySelector('[data-award-save]') : null;
+      if (saveEl) {
+        saveEl.classList.remove('is-pulse');
+        void saveEl.offsetWidth;
+        saveEl.classList.add('is-pulse');
+      }
     }
   }
 
@@ -2156,8 +2484,7 @@
   function developerPanelHtml() {
     const devStudent = getStudent(developerStudentId || (state.students[0] && state.students[0].id));
     if (!devStudent) return '';
-    const skinSetId = Object.keys(SKIN_SETS)[0] || 'xmas';
-    const skinOwned = !!state.skins[devStudent.id];
+    const devSkinId = studentSkin(devStudent.id)?.setId || '';
     return `<section class="dev-panel" aria-labelledby="devTitle">
       <div class="dev-toolbar">
         <h3 id="devTitle">开发者模式</h3>
@@ -2170,7 +2497,12 @@
         <label class="dev-field">积分数
           <input class="dev-points-input" type="number" id="devPointsInput" min="0" step="1" value="${devStudent.points}">
         </label>
-        <label class="dev-skin-toggle"><input type="checkbox" id="devSkinInput" ${skinOwned ? 'checked' : ''}>拥有皮肤（${esc((SKIN_SETS[skinSetId] && SKIN_SETS[skinSetId].name) || skinSetId)}）</label>
+        <label class="dev-field">装扮套装
+          <select id="devSkinSelect">
+            <option value="" ${devSkinId ? '' : 'selected'}>无装扮</option>
+            ${SKIN_SET_LIST.map((item) => `<option value="${esc(item.id)}" ${devSkinId === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+          </select>
+        </label>
         <button type="button" class="btn btn--primary btn--small" data-action="save-dev-student">保存修改</button>
       </div>
     </section>`;
@@ -2184,6 +2516,14 @@
           <button type="button" class="modal-close" data-action="close-modal" aria-label="关闭设置">${icon('close')}</button>
         </div>
         <div class="modal-body">
+          <label class="field">
+            <span>换班</span>
+            <span class="select-field">
+              <select id="classSelect">${CLASS_OPTIONS.map((name) => `<option value="${esc(name)}" ${name === state.className ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>
+              ${icon('chevron-down', 'select-chevron')}
+            </span>
+            <span class="field-hint">暂时开放：${esc(CLASS_OPTIONS.join('、'))}，后续班级会陆续加入；选择后会同步更新下面的班级名称。</span>
+          </label>
           <label class="field">
             <span>班级名称</span>
             <input type="text" id="classNameInput" maxlength="16" value="${esc(state.className)}" autocomplete="off">
@@ -2235,14 +2575,14 @@
     if (!developerMode) return;
     const select = $('#devStudentSelect');
     const pointsInput = $('#devPointsInput');
-    const skinInput = $('#devSkinInput');
+    const skinSelect = $('#devSkinSelect');
     const student = getStudent(select ? select.value : developerStudentId);
     if (!student) return;
     const points = Math.max(0, Math.round(Number(pointsInput && pointsInput.value) || 0));
     student.points = points;
-    const setId = Object.keys(SKIN_SETS)[0] || 'xmas';
     const previousSkinId = studentSkin(student.id)?.setId;
-    if (skinInput && skinInput.checked) state.skins[student.id] = { setId, ownerId: student.id, at: Date.now() };
+    const setId = skinSelect ? skinSelect.value : '';
+    if (setId && SKIN_SETS[setId]) state.skins[student.id] = { setId, ownerId: student.id, at: Date.now() };
     else if (state.skins) delete state.skins[student.id];
     developerStudentId = student.id;
     saveState();
@@ -2255,13 +2595,10 @@
   }
 
   function openSettingsModal(options = {}) {
-    if (rollModal || (machine?.busy && !machine.dropIn)) return;
+    if (rollModal || awardModal || (machine?.busy && !machine.dropIn)) return;
     forgetLastJudgedRoll();
     if (machine) {
       machine.paused = true;
-      machine.keys.clear();
-      machine.hold = 0;
-      machine.holdId = null;
       machine.dragging = false;
       machine.dragId = null;
     }
@@ -2431,6 +2768,12 @@
       case 'reshuffle-cast':
         reshuffleCast();
         break;
+      case 'open-award':
+        openAwardModal(el);
+        break;
+      case 'award-student':
+        awardStudent(el ? el.dataset.student : '');
+        break;
       case 'judge-correct':
         judgeRoll('correct');
         break;
@@ -2454,6 +2797,11 @@
         renderApp({ keepScroll: true });
         focusElement($(`[data-action="shop-pick-student"][data-student="${shopUi.studentId}"]`));
         break;
+      case 'shop-pick-skin':
+        shopUi.skinId = el ? el.dataset.skin : shopUi.skinId;
+        renderApp({ keepScroll: true });
+        focusElement($(`[data-action="shop-pick-skin"][data-skin="${shopUi.skinId}"]`));
+        break;
       case 'redeem-skin':
         redeemSkin();
         break;
@@ -2463,7 +2811,7 @@
   }
 
   function onRouteChange() {
-    if (rollModal || settingsModal) closeModal({ fromNav: true, silent: true });
+    if (rollModal || settingsModal || awardModal) closeModal({ fromNav: true, silent: true });
     forgetLastJudgedRoll();
     renderApp();
   }
@@ -2495,12 +2843,24 @@
     });
 
     document.addEventListener('change', (event) => {
-      if (event.target.id !== 'devStudentSelect' || !developerMode) return;
-      const student = getStudent(event.target.value);
-      if (!student) return;
-      developerStudentId = student.id;
-      $('#devPointsInput').value = student.points;
-      $('#devSkinInput').checked = !!state.skins[student.id];
+      const target = event.target;
+      if (!target) return;
+      if (target.id === 'classSelect') {
+        const nameInput = $('#classNameInput');
+        if (nameInput) nameInput.value = target.value;
+        return;
+      }
+      if (target.id === 'devStudentSelect' && developerMode) {
+        const student = getStudent(target.value);
+        if (!student) return;
+        developerStudentId = student.id;
+        $('#devPointsInput').value = student.points;
+        $('#devSkinSelect').value = studentSkin(student.id)?.setId || '';
+        return;
+      }
+      if (target.hasAttribute('data-skin-pick')) {
+        assignStudentSkin(target.dataset.student, target.value);
+      }
     });
 
     document.addEventListener('input', (event) => {
@@ -2515,27 +2875,6 @@
       }
     });
 
-    document.addEventListener('pointerdown', (event) => {
-      const btn = event.target && event.target.closest ? event.target.closest('[data-claw-move]') : null;
-      if (!btn || !machine || machine.busy || machine.paused || rollModal || settingsModal) return;
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      event.preventDefault();
-      machine.hold = Number(btn.dataset.clawMove) || 0;
-      machine.holdId = event.pointerId;
-      btn.classList.add('is-held');
-      try { btn.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
-    });
-
-    const releaseHold = (event) => {
-      if (!machine) return;
-      if (event && machine.holdId != null && event.pointerId != null && event.pointerId !== machine.holdId) return;
-      machine.hold = 0;
-      machine.holdId = null;
-      $$('.claw-key.is-held').forEach((el) => el.classList.remove('is-held'));
-    };
-    window.addEventListener('pointerup', releaseHold);
-    window.addEventListener('pointercancel', releaseHold);
-
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         if (settingsModal && settingsModal.confirm) {
@@ -2543,31 +2882,21 @@
           setSettingsConfirm(null);
           return;
         }
-        if (rollModal || settingsModal) {
+        if (rollModal || settingsModal || awardModal) {
           event.preventDefault();
           closeModal();
           return;
         }
       }
-      if (event.key === 'Tab' && (rollModal || settingsModal)) {
+      if (event.key === 'Tab' && (rollModal || settingsModal || awardModal)) {
         trapFocus(event);
         return;
       }
-      if (!machine || rollModal || settingsModal || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!machine || rollModal || settingsModal || awardModal || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
       const tag = target && target.tagName ? target.tagName.toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
       const key = event.key;
-      if (key === 'ArrowLeft' || key === 'a' || key === 'A') {
-        event.preventDefault();
-        if (!machine.busy && !machine.paused) machine.keys.add(-1);
-        return;
-      }
-      if (key === 'ArrowRight' || key === 'd' || key === 'D') {
-        event.preventDefault();
-        if (!machine.busy && !machine.paused) machine.keys.add(1);
-        return;
-      }
       if (key === ' ' || key === 'Spacebar' || key === 'Enter') {
         if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
         event.preventDefault();
@@ -2575,33 +2904,31 @@
       }
     });
 
-    document.addEventListener('keyup', (event) => {
-      if (!machine) return;
-      if (event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'A') machine.keys.delete(-1);
-      if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') machine.keys.delete(1);
-    });
-
     window.addEventListener('blur', () => {
       if (!machine) return;
-      machine.keys.clear();
-      machine.hold = 0;
-      machine.holdId = null;
-      $$('.claw-key.is-held').forEach((el) => el.classList.remove('is-held'));
       machine.dragging = false;
       machine.dragId = null;
     });
 
     let resizeTimer = 0;
     window.addEventListener('resize', () => {
-      if (!machine || rollModal || settingsModal) return;
+      if (!machine || rollModal || settingsModal || awardModal) return;
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
-        if (!machine || rollModal || settingsModal || activeRoute.name !== 'claw' || machine.busy) return;
+        if (!machine || rollModal || settingsModal || awardModal || activeRoute.name !== 'claw' || machine.busy) return;
         initMachine({ instant: true });
       }, 180);
     });
 
     window.addEventListener('hashchange', onRouteChange);
+
+    // 关闭页面、切到后台时再兜底保存一次，避免刚加完星就切走丢数据。
+    const saveOnLeave = () => { if (state) saveState({ silent: true }); };
+    window.addEventListener('pagehide', saveOnLeave);
+    window.addEventListener('beforeunload', saveOnLeave);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') saveOnLeave();
+    });
   }
 
   function init() {
