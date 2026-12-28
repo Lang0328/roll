@@ -705,7 +705,7 @@
 
         <div class="claw-console">
           <div class="console-plate">
-            <p class="console-kicker" id="castKicker">随机抽选池 · ${keys.length} 款</p>
+            <p class="console-kicker" id="castKicker">${esc(priorityHint())}</p>
             <p class="console-count">${esc(state.className)}<span class="dot">·</span>今日已点 <b data-stat="today-called">${called}</b> / ${STUDENT_COUNT} 人<span class="dot">·</span>全班共 <b data-stat="total-points">${total}</b> 颗星</p>
           </div>
           <div class="claw-controls" role="group" aria-label="抓爪操控">
@@ -1091,6 +1091,7 @@
     const total = totalPoints();
     $$('[data-stat="today-called"]').forEach((el) => { el.textContent = String(called); });
     $$('[data-stat="total-points"]').forEach((el) => { el.textContent = String(total); });
+    updateCastKicker();
   }
 
   // ============================================================
@@ -1123,21 +1124,41 @@
     return Math.max(lo, Math.min(hi, value));
   }
 
-  function eligibleStudents() {
+  function uncalledStudents() {
     const called = calledTodaySet();
-    const pool = state.students.filter((s) => !called.has(s.id));
-    return pool.length ? pool : state.students;
+    return state.students.filter((s) => !called.has(s.id));
+  }
+
+  function eligibleStudents() {
+    const uncalled = uncalledStudents();
+    return uncalled.length ? uncalled : state.students;
   }
 
   function randomItem(list) {
     return list[Math.floor(Math.random() * list.length)];
   }
 
-  function studentForCapsule(capsule) {
-    if (capsule.studentId) return getStudent(capsule.studentId);
-    const eligible = eligibleStudents();
+  // 纯色蛋优先装尚未装扮的同学；全都装扮时退回全部符合资格者
+  function plainCandidates(eligible) {
     const plain = eligible.filter((student) => !studentSkin(student.id));
-    return randomItem(plain.length ? plain : eligible);
+    return plain.length ? plain : eligible;
+  }
+
+  function studentForCapsule(capsule) {
+    const called = calledTodaySet();
+    const fresh = called.size < state.students.length;
+    // 只要今天还有人没被点到，就只从这些未抽到的同学里出人
+    const eligible = fresh ? state.students.filter((student) => !called.has(student.id)) : state.students;
+    if (capsule.studentId) {
+      const bound = getStudent(capsule.studentId);
+      // 铺池时绑定的同学仍是本轮未抽到的人（或本轮已点完、进入新一轮随机）就沿用
+      if (bound && (!fresh || !called.has(bound.id))) return bound;
+    }
+    if (capsule.skinId) {
+      const dressed = eligible.filter((student) => studentSkin(student.id));
+      return randomItem(dressed.length ? dressed : eligible);
+    }
+    return randomItem(plainCandidates(eligible));
   }
 
   function cleanupMachine() {
@@ -1159,12 +1180,27 @@
       const j = Math.floor(Math.random() * (i + 1));
       [keys[i], keys[j]] = [keys[j], keys[i]];
     }
+    const eligible = eligibleStudents();
+    // 铺池时就给每颗蛋装好本轮还没被点到的同学：只要还有未抽到的人，抓中任何一颗都不会重复。
+    // 全班都点过一轮后 eligible 回到全班，自然开启新一轮随机。
+    const owner = randomItem(eligible.filter((student) => studentSkin(student.id)));
+    const plain = plainCandidates(eligible);
+    const bag = plain.slice();
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
     // 每池最多一颗装扮蛋，随这颗蛋保存归属直到开卡或退回。
-    const owner = randomItem(eligibleStudents().filter((student) => studentSkin(student.id)));
     const dressedIndex = owner ? Math.floor(Math.random() * size) : -1;
-    return Array.from({ length: size }, (_, i) => i === dressedIndex
-      ? { key: keys[i % keys.length], studentId: owner.id, skinId: studentSkin(owner.id).setId }
-      : { key: keys[i % keys.length], studentId: null, skinId: '' });
+    let bagIndex = 0;
+    return Array.from({ length: size }, (_, i) => {
+      if (i === dressedIndex) {
+        return { key: keys[i % keys.length], studentId: owner.id, skinId: studentSkin(owner.id).setId };
+      }
+      const student = bag.length ? bag[bagIndex % bag.length] : null;
+      bagIndex += 1;
+      return { key: keys[i % keys.length], studentId: student ? student.id : null, skinId: '' };
+    });
   }
 
   // 3D 球堆：x 横向，y 离地高度（向上为正），z 景深（0 = 靠后玻璃，D = 靠前玻璃）。
@@ -1423,10 +1459,17 @@
     machineLater(1100, () => wrap.remove());
   }
 
+  function priorityHint() {
+    const keys = castKeys(currentCast()).length;
+    const fresh = uncalledStudents().length;
+    if (fresh > 0) return '随机池 ' + keys + ' 款 · 未抽到 ' + fresh + ' 人优先';
+    return '随机池 ' + keys + ' 款 · 全班已点完，新一轮随机';
+  }
+
   function updateCastKicker() {
     const kicker = $('#castKicker', appEl);
     if (!kicker) return;
-      kicker.textContent = '随机抽选池 · ' + castKeys(currentCast()).length + ' 款';
+    kicker.textContent = priorityHint();
   }
 
   function resetClawState(full) {
@@ -1954,7 +1997,7 @@
     const student = getStudent(roll.studentId);
     const isPending = roll.phase === 'pending';
     const phase = isPending ? 'pending' : roll.phase === 'correct' ? 'correct' : 'wrong';
-    const kicker = isPending ? '抓中扭蛋 · 请起立' : phase === 'correct' ? '回答正确' : '回答错误';
+    const kicker = isPending ? '抓中扭蛋' : phase === 'correct' ? '回答正确' : '回答错误';
     const nameLen = Array.from(student.name).length;
     const longCls = nameLen > 8 ? ' roll-title--xlong' : nameLen > 4 ? ' roll-title--long' : '';
     const { key, skinId } = roll.capsule;
