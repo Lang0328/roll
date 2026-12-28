@@ -148,8 +148,32 @@
     </svg>`;
   }
 
+  function babySvg({ id, color, trim }) {
+    const ear = id === 'babyBear'
+      ? `<circle cx="51" cy="46" r="29"/><circle cx="51" cy="46" r="15" fill="${trim}" stroke="none"/>`
+      : id === 'babyBunny'
+      ? `<path d="M78 40Q48 -1 25 40C3 78 5 127 26 126Q44 126 45 88L65 61Z"/><path d="M48 42Q27 59 25 102" fill="none" stroke="#fff0ed" stroke-width="12"/>`
+      : `<path d="M36 83Q25 56 32 17Q38 7 86 41Z"/><path d="M46 59L44 31L68 46Z" fill="#ff9394" stroke="none"/>`;
+    return `<svg class="gacha-svg baby" viewBox="0 0 220 220" aria-hidden="true" focusable="false">
+      <g stroke="#39253a" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" fill="${color}">
+        ${ear}<g transform="translate(220 0) scale(-1 1)">${ear}</g>
+        <circle cx="110" cy="111" r="87"/>
+        <path d="M41 143Q110 191 179 143Q168 182 110 192Q52 182 41 143" fill="${trim}" stroke="none"/>
+        <path d="M62 158C63 181 74 193 89 191Q110 214 131 191C146 193 157 181 158 158" fill="#fffbea"/>
+        <path d="M40 118C40 78 68 65 110 69C152 65 180 78 180 118C180 154 153 171 110 171S40 154 40 118Z" fill="#ffe2bf" stroke-width="6"/>
+        <path d="M96 70C85 90 115 97 113 81" fill="none" stroke-width="5"/>
+        <path d="M71 51Q84 42 93 42" fill="none" stroke="#fff" opacity=".7"/>
+        <g fill="#39253a" stroke="none"><circle cx="98" cy="53" r="4"/><circle cx="122" cy="53" r="4"/><ellipse cx="110" cy="58" rx="5" ry="3"/>
+          ${[79,141].map(x=>`<ellipse cx="${x}" cy="115" rx="9" ry="12"/><circle cx="${x-2}" cy="111" r="3.5" fill="white"/><ellipse cx="${x<110?65:155}" cy="135" rx="13" ry="8" fill="#ff9292"/>`).join('')}</g>
+        <path d="M110 138C75 120 72 166 110 166C148 166 145 120 110 138Z" fill="${color}" stroke-width="5"/>
+        <circle cx="110" cy="167" r="14" fill="none" stroke-width="10"/><circle cx="110" cy="167" r="14" fill="none" stroke="#fff5ce" stroke-width="4"/>
+        <path d="M110 132L116 143L129 145L119 155L121 167L110 161L99 167L101 155L91 145L104 143Z" fill="#ffdc56" stroke-width="4"/>
+      </g></svg>`;
+  }
+
   /** 扭蛋本体：圆滚滚的双色扭蛋壳 + 中缝带 + 徽标；穿上套装后换成套装涂装与配饰。 */
   function gachaSvg(capsule, uid, skinId) {
+    if (SKIN_SETS[skinId]?.category === 'baby') return babySvg(SKIN_SETS[skinId]);
     if (SKIN_SETS[skinId]?.tomoe) return sharinganSvg(SKIN_SETS[skinId].tomoe, uid);
     const meta = capsule || {};
     const xmas = skinId === 'xmas';

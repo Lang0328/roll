@@ -158,6 +158,14 @@
       parts: ['龙角帽', '金龙须', '青绿金鳞腰封', '碧绿龙鳞涂装'],
       color: '#2f9a76'
     },
+    ...Object.fromEntries([
+      ['babyBear', '小熊', '#ffc365', '#ae562b'],
+      ['babyBunny', '垂耳兔', '#ffadc7', '#b4446b'],
+      ['babyKitten', '小猫', '#91def3', '#307893']
+    ].map(([id, animal, color, trim]) => [id, {
+      id, category: 'baby', name: animal + '奶娃', price: 5, color, trim,
+      parts: [animal + '软帽', '奶油色围兜', '星星奶嘴', '蜜桃腮红']
+    }])),
     ...Object.fromEntries(['一', '二', '三'].map((number, index) => {
       const id = 'sharingan' + (index + 1);
       return [id, {
@@ -169,13 +177,14 @@
   };
 
   /**
-   * 皮肤库的分栏：圣诞 1 款、新年 3 款、写轮眼 3 款，每款都是 5 颗星。
+   * 皮肤库的分栏：圣诞 1 款、新年、写轮眼、奶娃各 3 款，每款都是 5 颗星。
    * 栏目标题与价格显示在皮肤库顶部 tab；每款的具体套装仍用各自的 skin id 记录在同学身上。
    */
   const SKIN_CATEGORIES = [
     { id: 'xmas', name: '圣诞套装', price: 5, lastDay: '2027-01-10', skins: ['xmas'] },
     { id: 'newyear', name: '新年套装', price: 5, lastDay: '2027-02-05', skins: ['newyear', 'lantern', 'dragon'] },
-    { id: 'sharingan', name: '写轮眼', price: 5, skins: ['sharingan1', 'sharingan2', 'sharingan3'] }
+    { id: 'sharingan', name: '写轮眼', price: 5, skins: ['sharingan1', 'sharingan2', 'sharingan3'] },
+    { id: 'baby', name: '奶娃', price: 5, skins: ['babyBear', 'babyBunny', 'babyKitten'] }
   ];
 
   /** 只包含基础信息的名单（不含积分/记录） */
