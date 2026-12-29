@@ -3261,17 +3261,17 @@
     });
   }
 
-  // 课间锁独立于班级存档，仅在老师手动操作时改变状态。
+  // 解锁仅在当前页面有效。跨页共享输错次数和手动锁定通知，不共享解锁权限。
   const lockKey = STORE_KEY + ':teacher-lock';
   const lockButton = $('#teacherLock');
   const pinDialog = $('#pinDialog');
-  let locked = false;
+  let locked = true;
   let digits = '', verifying = false;
   const pinSalt = [73,31,118,213,2,188,12,157,125,157,249,54,146,58,169,155];
   const pinVerifier = 'Gy7lPz9luvV7pTxqcMN1pKpaCFF15akbgT5+kK8SwDg=';
 
   function readLock() {
-    return JSON.parse(localStorage.getItem(lockKey) || 'null');
+    return JSON.parse(localStorage.getItem(lockKey) || 'null') || {};
   }
 
   function setLockView(value) {
@@ -3282,8 +3282,7 @@
     lockButton.querySelector('span').textContent = value ? '解锁' : '锁定';
   }
 
-  function syncLock(external = true) {
-    const next = !!readLock()?.locked;
+  function syncLock(next, external = false) {
     if (next === locked) return;
     pinDialog.close();
     setLockView(next);
@@ -3303,7 +3302,6 @@
 
   function storeLock(record) {
     localStorage.setItem(lockKey, JSON.stringify(record));
-    syncLock(false);
   }
 
   async function pinHash(pin, salt) {
@@ -3334,7 +3332,7 @@
     pinStatus();
     try {
       const record = readLock();
-      if (!record?.locked) return;
+      if (!locked) return;
       if (record?.until > Date.now()) return pinStatus(`请 ${Math.ceil((record.until - Date.now()) / 1000)} 秒后再试`);
       const hash = await pinHash(pin, pinSalt);
       if (!pinDialog.open || JSON.stringify(record) !== JSON.stringify(readLock())) return;
@@ -3344,7 +3342,8 @@
         storeLock({ ...record, fails: wait ? 0 : fails, until: wait ? Date.now() + 60000 : 0 });
         return pinStatus(wait ? '连续输错 5 次，请 60 秒后再试' : `密码错误，还可尝试 ${5 - fails} 次`);
       }
-      storeLock({ locked: false });
+      storeLock({});
+      syncLock(false, true);
     } catch {
       pinStatus('操作失败，请检查浏览器存储和安全连接');
     } finally {
@@ -3356,8 +3355,10 @@
     if (verifying || rollModal || settingsModal || awardModal) return;
     if (machine?.busy && !machine.dropIn) return showToast('请先完成本次点名');
     try {
-      const record = readLock();
-      if (!record?.locked) return storeLock({ locked: true });
+      if (!locked) {
+        syncLock(true);
+        return storeLock({ ...readLock(), locked: true, lockedAt: Date.now() });
+      }
       $('#pinTitle').textContent = '教师解锁';
       $('#pinHint').textContent = '输入 6 位数字密码';
       $('#pinConfirm').textContent = '解锁';
@@ -3385,11 +3386,13 @@
     else return;
     e.preventDefault();
   };
-  window.addEventListener('storage', e => { if (e.key === lockKey) syncLock(); });
-  window.addEventListener('pageshow', e => { if (e.persisted) syncLock(); });
+  window.addEventListener('storage', e => {
+    if (e.key === lockKey && e.newValue && JSON.parse(e.newValue).locked) syncLock(true, true);
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) syncLock(true, true); });
 
   function init() {
-    try { setLockView(!!readLock()?.locked); } catch { showToast('课间锁读取失败，请检查浏览器存储'); }
+    setLockView(true);
     const loaded = loadState();
     activeClassId = loaded.activeClassId || DEFAULT_CLASS_ID;
     classStore = loaded.classStore || {};
