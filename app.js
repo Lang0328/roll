@@ -565,6 +565,7 @@
    * 所有班级一起存放在同一个信封里，当前班永远同步回 classStore[activeClassId]。
    */
   function saveState(options = {}) {
+    if (locked) return false;
     if (!state || !activeClassId) return false;
     let payload = '';
     try {
@@ -987,6 +988,7 @@
         </div>
 
         <div class="claw-console">
+          ${locked ? '<div class="rest-sign">课间休息 · 抓抓机已锁定<small>可以查看星光榜和预览皮肤</small></div>' : ''}
           <div class="console-plate">
             <p class="console-kicker" id="castKicker">${esc(priorityHint())}</p>
             <p class="console-count">${esc(state.className)}<span class="dot">·</span>今日已点 <b data-stat="today-called">${called}</b> / ${state.students.length} 人<span class="dot">·</span>全班共 <b data-stat="total-points">${total}</b> 颗星</p>
@@ -1596,7 +1598,7 @@
     const keepScroll = !!options.keepScroll;
     const scrollY = window.scrollY;
 
-    if (activeRoute.name === 'student' && getStudent(activeRoute.id)) {
+    if (!locked && activeRoute.name === 'student' && getStudent(activeRoute.id)) {
       state.lastStudentId = String(activeRoute.id);
       saveState();
     }
@@ -1608,6 +1610,14 @@
     else html = clawViewHtml();
 
     appEl.innerHTML = `<div class="wrap">${html}</div>`;
+    if (locked) {
+      appEl.querySelectorAll('[data-skin-pick], .claw-console button').forEach(el => { el.disabled = true; });
+      const redeem = $('[data-action="redeem-skin"]', appEl);
+      if (redeem) {
+        redeem.disabled = true;
+        redeem.textContent = '课间只读';
+      }
+    }
     if (!keepScroll && document.activeElement === appEl) {
     }
     document.title = routeTitle(activeRoute);
@@ -2090,10 +2100,11 @@
     m.dragX = m.clawX;
     machine = m;
     scene.style.setProperty('--claw-w', clawW + 'px');
-    initPile(buildPileCapsules(currentCast(), pileSize), options);
+    initPile(buildPileCapsules(currentCast(), pileSize), locked ? { instant: true } : options);
     updateCastKicker();
-    bindMachine(m);
+    if (!locked) bindMachine(m);
     renderMachine();
+    if (locked) return;
     m.lastTs = performance.now();
     m.raf = requestAnimationFrame(machineTick);
   }
@@ -2162,6 +2173,7 @@
   }
 
   function dropClaw() {
+    if (locked || pinDialog.open) return;
     const m = machine;
     if (!m || !m.active || m.busy || m.paused) return;
     if (rollModal || settingsModal || awardModal || activeRoute.name !== 'claw') return;
@@ -3052,6 +3064,7 @@
   }
 
   function handleAction(action, el) {
+    if (locked && !['sort', 'clear-search', 'shop-pick-student', 'shop-pick-category', 'shop-pick-skin'].includes(action)) return;
     switch (action) {
       case 'close-developer':
         closeDeveloperMode();
@@ -3159,6 +3172,7 @@
     });
 
     document.addEventListener('change', (event) => {
+      if (locked) return;
       const target = event.target;
       if (!target) return;
       if (target.id === 'classSelect') {
@@ -3191,6 +3205,7 @@
     });
 
     document.addEventListener('keydown', (event) => {
+      if (pinDialog.open || locked) return;
       if (event.key === 'Escape') {
         if (settingsModal && settingsModal.confirm) {
           event.preventDefault();
@@ -3246,7 +3261,135 @@
     });
   }
 
+  // 课间锁独立于班级存档，仅在老师手动操作时改变状态。
+  const lockKey = STORE_KEY + ':teacher-lock';
+  const lockButton = $('#teacherLock');
+  const pinDialog = $('#pinDialog');
+  let locked = false;
+  let digits = '', verifying = false;
+  const pinSalt = [73,31,118,213,2,188,12,157,125,157,249,54,146,58,169,155];
+  const pinVerifier = 'Gy7lPz9luvV7pTxqcMN1pKpaCFF15akbgT5+kK8SwDg=';
+
+  function readLock() {
+    return JSON.parse(localStorage.getItem(lockKey) || 'null');
+  }
+
+  function setLockView(value) {
+    locked = value;
+    document.body.classList.toggle('recess', value);
+    lockButton.title = value ? '教师解锁' : '课间锁定';
+    lockButton.setAttribute('aria-label', lockButton.title);
+    lockButton.querySelector('span').textContent = value ? '解锁' : '锁定';
+  }
+
+  function syncLock(external = true) {
+    const next = !!readLock()?.locked;
+    if (next === locked) return;
+    pinDialog.close();
+    setLockView(next);
+    forgetLastJudgedRoll();
+    $('#toastRoot').replaceChildren();
+    if (external) {
+      if (rollModal || settingsModal || awardModal) closeModal({ fromNav: true, silent: true });
+      const loaded = loadState();
+      if (loaded.classStore[loaded.activeClassId]) {
+        classStore = loaded.classStore;
+        activeClassId = loaded.activeClassId;
+        state = classStore[activeClassId];
+      }
+    }
+    renderApp({ keepScroll: true });
+  }
+
+  function storeLock(record) {
+    localStorage.setItem(lockKey, JSON.stringify(record));
+    syncLock(false);
+  }
+
+  async function pinHash(pin, salt) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new Uint8Array(salt), iterations: 600000, hash: 'SHA-256' }, key, 256);
+    return btoa(String.fromCharCode(...new Uint8Array(bits)));
+  }
+
+  function pinStatus(message = '') {
+    $('#pinDots').textContent = '●'.repeat(digits.length) + '○'.repeat(6 - digits.length);
+    $('#pinError').textContent = message;
+    $('#pinConfirm').disabled = verifying || digits.length !== 6;
+  }
+
+  function typePin(key) {
+    if (verifying) return;
+    if (key === '退格') digits = digits.slice(0, -1);
+    else if (key === '清空') digits = '';
+    else if (/^\d$/.test(key) && digits.length < 6) digits += key;
+    pinStatus();
+  }
+
+  async function confirmPin() {
+    if (verifying || digits.length !== 6) return;
+    verifying = true;
+    const pin = digits;
+    digits = '';
+    pinStatus();
+    try {
+      const record = readLock();
+      if (!record?.locked) return;
+      if (record?.until > Date.now()) return pinStatus(`请 ${Math.ceil((record.until - Date.now()) / 1000)} 秒后再试`);
+      const hash = await pinHash(pin, pinSalt);
+      if (!pinDialog.open || JSON.stringify(record) !== JSON.stringify(readLock())) return;
+      if (pinVerifier !== hash) {
+        const fails = (record.fails || 0) + 1;
+        const wait = fails >= 5;
+        storeLock({ ...record, fails: wait ? 0 : fails, until: wait ? Date.now() + 60000 : 0 });
+        return pinStatus(wait ? '连续输错 5 次，请 60 秒后再试' : `密码错误，还可尝试 ${5 - fails} 次`);
+      }
+      storeLock({ locked: false });
+    } catch {
+      pinStatus('操作失败，请检查浏览器存储和安全连接');
+    } finally {
+      verifying = false;
+    }
+  }
+
+  lockButton.addEventListener('click', () => {
+    if (verifying || rollModal || settingsModal || awardModal) return;
+    if (machine?.busy && !machine.dropIn) return showToast('请先完成本次点名');
+    try {
+      const record = readLock();
+      if (!record?.locked) return storeLock({ locked: true });
+      $('#pinTitle').textContent = '教师解锁';
+      $('#pinHint').textContent = '输入 6 位数字密码';
+      $('#pinConfirm').textContent = '解锁';
+      const keys = Array.from('1234567890');
+      for (let i = 9; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [keys[i], keys[j]] = [keys[j], keys[i]];
+      }
+      keys.splice(9, 0, '清空');
+      keys.push('退格');
+      $('#pinKeys').innerHTML = keys.map(k => `<button type="button" class="btn">${k}</button>`).join('');
+      pinStatus();
+      pinDialog.showModal();
+    } catch { showToast('无法使用课间锁，请检查浏览器存储'); }
+  });
+  $('#pinKeys').onclick = e => { if (e.target.matches('button')) typePin(e.target.textContent); };
+  $('#pinCancel').onclick = () => pinDialog.close();
+  $('#pinConfirm').onclick = confirmPin;
+  pinDialog.onclose = () => { digits = ''; };
+  pinDialog.onkeydown = e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (/^\d$/.test(e.key)) typePin(e.key);
+    else if (e.key === 'Backspace') typePin('退格');
+    else if (e.key === 'Enter') { if (!e.repeat) confirmPin(); }
+    else return;
+    e.preventDefault();
+  };
+  window.addEventListener('storage', e => { if (e.key === lockKey) syncLock(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) syncLock(); });
+
   function init() {
+    try { setLockView(!!readLock()?.locked); } catch { showToast('课间锁读取失败，请检查浏览器存储'); }
     const loaded = loadState();
     activeClassId = loaded.activeClassId || DEFAULT_CLASS_ID;
     classStore = loaded.classStore || {};

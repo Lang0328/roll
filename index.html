@@ -7,7 +7,7 @@
   <meta name="description" content="星斗抓抓机：老师点名的扭蛋机台。点动机台移动抓爪、抓蛋点名，答对加星，也能从加分名单直接加星，攒星还能给同学换装扮。">
   <meta name="theme-color" content="#eee4cd">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=manual-lock1">
   <link rel="stylesheet" href="machine.css">
 </head>
 <body>
@@ -38,6 +38,9 @@
       </nav>
 
       <div class="header-tools">
+        <button class="tool-btn" id="teacherLock" type="button" aria-label="课间锁定" title="课间锁定">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg><span>锁定</span>
+        </button>
         <button class="tool-btn settings-trigger" type="button" data-action="open-settings" aria-label="老师设置" title="老师设置">
           <svg class="icon" aria-hidden="true"><use href="#i-gear"></use></svg><span>老师设置</span>
         </button>
@@ -62,6 +65,14 @@
   </footer>
 
   <div id="modalRoot"></div>
+  <dialog id="pinDialog" aria-labelledby="pinTitle">
+    <h2 id="pinTitle"></h2>
+    <p id="pinHint"></p>
+    <div id="pinDots" aria-label="密码输入进度"></div>
+    <div id="pinKeys"></div>
+    <p id="pinError" role="alert"></p>
+    <div class="pin-actions"><button type="button" class="btn" id="pinCancel">取消</button><button type="button" class="btn btn--primary" id="pinConfirm">确认</button></div>
+  </dialog>
   <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="false"></div>
   <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
 
@@ -196,6 +207,6 @@
   </svg>
 
   <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=manual-lock2"></script>
 </body>
 </html>
