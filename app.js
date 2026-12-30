@@ -411,7 +411,7 @@
     return {
       className: def.name,
       lastStudentId: '1',
-      skins: {},
+      skins: {}, drawOrder: [],
       students: DATA.buildSeedStudents(def)
     };
   }
@@ -489,7 +489,12 @@
       const active = version === 4 ? item?.active : item?.setId;
       if (owned.length) skins[id] = { owned, active: owned.includes(active) ? active : '' };
     });
+    const ids = students.map(s=>s.id);
+    const order = parsed.drawOrder;
+    const valid = Array.isArray(order) && order.length < 2*ids.length && order.every(id=>ids.includes(id)) &&
+      [order.slice(0,ids.length),order.slice(ids.length)].every(part=>new Set(part).size===part.length);
     return {
+      drawOrder: valid ? order : [...new Set(students.flatMap(s=>s.history.filter(e=>e.type==='roll' && todayKey(e.ts)===todayKey()).map(e=>[e.ts,s.id])).sort((a,b)=>a[0]-b[0]).map(e=>e[1]))],
       className,
       lastStudentId: last,
       skins,
@@ -816,6 +821,8 @@
     }
     if (hadRoll) {
       if (pending) {
+        state.drawOrder = hadRoll.beforeDraw;
+        updateEligibility();
         const student = getStudent(hadRoll.studentId);
         if (student) {
           const ids = new Set(hadRoll.eventIds);
@@ -827,7 +834,7 @@
           }
         }
       }
-      if (!options.fromNav && !options.skipReturn) returnCapsule(hadRoll.capsule);
+      if (!options.fromNav) eject(hadRoll.capsule);
       if (options.fromNav || options.silent) return;
       if (hadRoll.trigger && hadRoll.trigger.isConnected) focusElement(hadRoll.trigger);
       else focusElement($('#dropClawBtn', appEl));
@@ -938,8 +945,7 @@
   }
 
   function clawViewHtml() {
-    const cast = currentCast();
-    const keys = castKeys(cast);
+
     const called = calledTodaySet().size;
     const total = totalPoints();
     const stars = [
@@ -1687,42 +1693,8 @@
     return Math.max(lo, Math.min(hi, value));
   }
 
-  function uncalledStudents() {
-    const called = calledTodaySet();
-    return state.students.filter((s) => !called.has(s.id));
-  }
-
-  function eligibleStudents() {
-    const uncalled = uncalledStudents();
-    return uncalled.length ? uncalled : state.students;
-  }
-
-  function randomItem(list) {
-    return list[Math.floor(Math.random() * list.length)];
-  }
-
-  // 纯色蛋优先装尚未装扮的同学；全都装扮时退回全部符合资格者
-  function plainCandidates(eligible) {
-    const plain = eligible.filter((student) => !studentSkin(student.id));
-    return plain.length ? plain : eligible;
-  }
-
-  function studentForCapsule(capsule) {
-    const called = calledTodaySet();
-    const fresh = called.size < state.students.length;
-    // 只要今天还有人没被点到，就只从这些未抽到的同学里出人
-    const eligible = fresh ? state.students.filter((student) => !called.has(student.id)) : state.students;
-    if (capsule.studentId) {
-      const bound = getStudent(capsule.studentId);
-      // 铺池时绑定的同学仍是本轮未抽到的人（或本轮已点完、进入新一轮随机）就沿用
-      if (bound && (!fresh || !called.has(bound.id))) return bound;
-    }
-    if (capsule.skinId) {
-      const dressed = eligible.filter((student) => studentSkin(student.id));
-      return randomItem(dressed.length ? dressed : eligible);
-    }
-    return randomItem(plainCandidates(eligible));
-  }
+  function drawIds() { return state.students.map(s => s.id); }
+  function legalIds() { return new Set(DrawPool.candidates(drawIds(), state.drawOrder)); }
 
   function cleanupMachine() {
     if (!machine) return;
@@ -1738,32 +1710,49 @@
   }
 
   function buildPileCapsules(cast, size) {
-    const keys = castKeys(cast);
-    for (let i = keys.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [keys[i], keys[j]] = [keys[j], keys[i]];
+    const previous = machine.pool?.visible || [];
+    const ids = drawIds();
+    const pool = DrawPool.pool(ids, castKeys(cast), size, id=>studentSkin(id)?.setId || '');
+    pool.prepare(state.drawOrder);
+    // A reshuffle must change membership even with just one reserve.
+    if (previous.length && pool.visible.every(c=>previous.some(p=>p.studentId===c.studentId))) {
+      const legal = legalIds();
+      const i = pool.visible.findIndex(c=>!legal.has(c.studentId));
+      const j = i<0 ? 0 : i;
+      [pool.visible[j],pool.queue[0]] = [pool.queue[0],pool.visible[j]];
     }
-    const eligible = eligibleStudents();
-    // 铺池时就给每颗蛋装好本轮还没被点到的同学：只要还有未抽到的人，抓中任何一颗都不会重复。
-    // 全班都点过一轮后 eligible 回到全班，自然开启新一轮随机。
-    const owner = randomItem(eligible.filter((student) => studentSkin(student.id)));
-    const plain = plainCandidates(eligible);
-    const bag = plain.slice();
-    for (let i = bag.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [bag[i], bag[j]] = [bag[j], bag[i]];
-    }
-    // 每池最多一颗装扮蛋，随这颗蛋保存归属直到开卡或退回。
-    const dressedIndex = owner ? Math.floor(Math.random() * size) : -1;
-    let bagIndex = 0;
-    return Array.from({ length: size }, (_, i) => {
-      if (i === dressedIndex) {
-        return { key: keys[i % keys.length], studentId: owner.id, skinId: studentSkin(owner.id).setId };
+    machine.pool = pool;
+    machine.legal = legalIds();
+    return pool.visible;
+  }
+
+  function updateEligibility() {
+    if (!machine?.pool) return;
+    const swap = machine.pool.prepare(state.drawOrder);
+    if (swap) {
+      const body = machine.bodies.find(b=>b.capsule===swap.out);
+      if(body) {
+        machine.bodies.splice(machine.bodies.indexOf(body),1);
+        body.node.remove(); returnCapsule(swap.incoming);
       }
-      const student = bag.length ? bag[bagIndex % bag.length] : null;
-      bagIndex += 1;
-      return { key: keys[i % keys.length], studentId: student ? student.id : null, skinId: '' };
-    });
+    }
+    machine.legal = legalIds();
+    for (const b of machine.bodies) b.node.style.opacity = machine.legal.has(b.capsule.studentId) ? '1' : '.38';
+  }
+
+  function eject(capsule) {
+    const door = $('.claw-chute-door',appEl);
+    if (!door || reducedMotion || !door.animate) return;
+    const box = door.getBoundingClientRect();
+    const ball = document.createElement('span');
+    const size = Math.max(52,box.width*.95);
+    ball.style.cssText = `position:fixed;pointer-events:none;z-index:9999;left:${box.left+(box.width-size)/2}px;top:${box.top+(box.height-size)/2}px;width:${size}px;height:${size}px`;
+    ball.setAttribute('aria-hidden','true');
+    ball.innerHTML = gachaSvg(CAPSULES[capsule.key],'out-'+(++eventSeq),capsule.skinId);
+    ball.firstElementChild.style.cssText='width:100%;height:100%';
+    document.body.append(ball);
+    const fx = ball.animate([{transform:'scale(.2)',opacity:0},{transform:'translate(-18px,-30px) rotate(-65deg)',opacity:1,offset:.35},{transform:'translate(-52px,22px) rotate(-185deg)',opacity:1,offset:.73},{transform:'translate(-92px,12px) rotate(-260deg) scale(.6)',opacity:0}],{duration:720,easing:'ease-out'});
+    fx.onfinish = fx.oncancel = () => ball.remove();
   }
 
   // 3D 球堆：x 横向，y 离地高度（向上为正），z 景深（0 = 靠后玻璃，D = 靠前玻璃）。
@@ -1795,6 +1784,7 @@
     node.className = 'pile-capsule';
     node.style.width = ((m.r * 2) / CAPSULE_FILL).toFixed(1) + 'px';
     node.dataset.key = key;
+    node.style.opacity = m.legal.has(capsule.studentId) ? '1' : '.38';
     node.innerHTML = gachaSvg(meta, 'pile-' + (++eventSeq) + '-' + key, skinId);
     m.field.appendChild(node);
     const body = {
@@ -2023,10 +2013,8 @@
   }
 
   function priorityHint() {
-    const keys = castKeys(currentCast()).length;
-    const fresh = uncalledStudents().length;
-    if (fresh > 0) return '随机池 ' + keys + ' 款 · 未抽到 ' + fresh + ' 人优先';
-    return '随机池 ' + keys + ' 款 · 全班已点完，新一轮随机';
+    const n = state.students.length;
+    return `本轮 ${state.drawOrder.length%n} / ${n} · 亮球可抓，自动就近对准`;
   }
 
   function updateCastKicker() {
@@ -2176,13 +2164,12 @@
     const m = machine;
     let best = null;
     let bestScore = Infinity;
-    const reach = m.r * 1.38;
+    // Snap to the nearest eligible capsule, even when the last one is in the back.
     for (let i = 0; i < m.bodies.length; i++) {
       const b = m.bodies[i];
-      const scr = screenOfBody(b, m);
-      if (scr.y < m.H * 0.34) continue;
+      if (!m.legal.has(b.capsule.studentId)) continue;
       const dx = Math.abs(b.x - m.clawX);
-      if (dx > reach) continue;
+
       // 优先爪心正下方、靠上、靠前的扭蛋；越贴近堆顶越容易先夹到。
       const score = dx * 1.35 + (m.D - b.z) * 0.16 - Math.max(0, b.y - m.r) * 0.08;
       if (score < bestScore) {
@@ -2205,6 +2192,7 @@
     if (page) page.classList.add('is-busy');
     m.scene.setAttribute('aria-busy', 'true');
     const target = findDropTarget();
+    if (target) m.clawX = target.x;
     const targetScr = target ? screenOfBody(target, m) : null;
     const dropMax = Math.max(12, m.H + 21 - m.grabOffset);
     const dropY = targetScr
@@ -2516,7 +2504,7 @@
   function openRollCall(capsule) {
     if (rollModal) return;
     if (Date.now() - lastJudgeAt < 380) return;
-    const student = studentForCapsule(capsule);
+    const student = getStudent(capsule.studentId);
     if (!student) {
       returnCapsule(capsule);
       return;
@@ -2524,12 +2512,17 @@
     forgetLastJudgedRoll();
     const rollEvent = makeEvent('roll', 0, '');
     rollEvent.capsuleKey = capsule.key;
+    const beforeDraw = state.drawOrder;
+    state.drawOrder = DrawPool.advance(beforeDraw,student.id,state.students.length);
+    const next = machine.pool.replace(capsule,state.drawOrder);
+    returnCapsule(next);
+    updateEligibility();
     student.history.push(rollEvent);
     saveState();
     syncHeaderStats();
     rollModal = {
       studentId: student.id,
-      eventIds: [rollEvent.id],
+      beforeDraw, eventIds: [rollEvent.id],
       trigger: $('#dropClawBtn', appEl),
       capsule,
       phase: 'pending'
@@ -2590,14 +2583,13 @@
     if (verdict === 'correct') student.points = Math.max(0, student.points + 1);
     lastJudgedRoll = {
       studentId: student.id,
-      eventIds: modal.eventIds.concat(event.id),
+      beforeDraw: modal.beforeDraw, eventIds: modal.eventIds.concat(event.id),
       verdict
     };
     modal.phase = 'judged';
     lastJudgeAt = Date.now();
     saveState();
-    closeModal({ silent: true, skipReturn: true });
-    resetCapsulePool();
+    closeModal({ silent: true });
     syncHeaderStats();
     focusElement($('#dropClawBtn', appEl));
     if (verdict === 'correct') {
@@ -2624,6 +2616,8 @@
       const ids = new Set(modal.eventIds);
       student.history = student.history.filter((e) => !ids.has(e.id));
     }
+    state.drawOrder = modal.beforeDraw;
+    updateEligibility();
     modal.phase = 'judged';
     closeModal({ silent: true });
     lastJudgeAt = 0;
@@ -2650,12 +2644,13 @@
       }
       return true;
     });
+    state.drawOrder = record.beforeDraw;
+    updateEligibility();
     student.points = Math.max(0, student.points - removedDelta);
     lastJudgedRoll = null;
     lastJudgeAt = 0;
     saveState();
     forgetLastJudgedRoll();
-    resetCapsulePool();
     syncHeaderStats();
     focusElement($('#dropClawBtn', appEl));
     showToast(removedDelta > 0 ? '已撤销，退回 ' + removedDelta + ' 颗星' : '已撤销这次点名', {
@@ -2839,6 +2834,14 @@
             <input type="text" id="classNameInput" maxlength="16" value="${esc(state.className)}" autocomplete="off">
           </label>
           <div id="devPanelSlot" hidden></div>
+          <div class="field">
+            <strong>全量备份 · 所有班级与皮肤工坊</strong>
+            <span class="field-hint">包含已保存的名单、积分、点名记录、衣柜和自制图片。恢复将替换本机数据，请妥善保管备份。</span>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <button class="btn btn--primary" id="exportAll" type="button" data-action="export-all">导出全部备份</button>
+              <label class="btn btn--ghost" style="position:relative;overflow:hidden">导入备份<input style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer" id="importAll" type="file" accept=".json,application/json"></label>
+            </div>
+          </div>
           <label class="field">
             <span class="field-label-row"><span>学生名单</span><span id="rosterCount" class="field-counter">${rosterCount()} / ${totalStudents}</span></span>
             <textarea id="rosterInput" rows="9" spellcheck="false">${esc(state.students.map((s) => s.name).join('\n'))}</textarea>
@@ -3055,6 +3058,7 @@
       student.history = [];
     });
     state.skins = {};
+    state.drawOrder = [];
     lastJudgedRoll = null;
     lastJudgeAt = 0;
     saveState();
@@ -3087,6 +3091,9 @@
   function handleAction(action, el) {
     if (locked && !['sort', 'clear-search', 'shop-pick-student', 'shop-pick-category', 'shop-pick-skin', 'shop-panel'].includes(action)) return;
     switch (action) {
+      case 'export-all':
+        backups.exportAll();
+        break;
       case 'workshop':
         workshop.open();
         break;
@@ -3208,6 +3215,12 @@
       if (locked) return;
       const target = event.target;
       if (!target) return;
+      if (target.id === 'importAll') {
+        const file = target.files[0];
+        target.value = '';
+        if (file) backups.importFile(file);
+        return;
+      }
       if (target.id === 'giftSender' && shopUi.panel === 'gift') {
         shopUi.senderId = target.value;
         shopUi.recipientId = null;
@@ -3430,7 +3443,6 @@
   window.addEventListener('storage', e => {
     if (e.key === lockKey && e.newValue && JSON.parse(e.newValue).locked) syncLock(true, true);
   });
-  window.addEventListener('pageshow', e => { if (e.persisted) syncLock(true, true); });
 
   function init() {
     setLockView(true);
@@ -3448,5 +3460,10 @@
   }
 
   const workshop = window.createWorkshop({ allowed: () => !locked && activeRoute.name === 'shop', update: updateWorkshop, notify: showToast });
+  const backups = window.classBackup?.({ workshop, allowed: () => !locked && !!settingsModal, notify: showToast,
+    normalizeEnvelope, STORE_KEY, BACKUP_KEY,
+    snapshot: () => ({version:4, activeClass:activeClassId, classes:{...classStore,[activeClassId]:state}, savedAt:Date.now()}),
+    restored: () => { locked = true; location.reload(); }
+  }) || {exportAll:()=>showToast('备份模块未加载，请刷新'),importFile:()=>showToast('备份模块未加载，请刷新')};
   workshop.load().then(init);
 })();

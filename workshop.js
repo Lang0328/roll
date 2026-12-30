@@ -192,5 +192,31 @@ window.createWorkshop = function ({ allowed, update, notify }) {
     dialog.scrollTop = 0;
   }
   dialog.onclose = () => { if (!dialog.open) { generation++; picture = draft = null; dialog.replaceChildren(); } };
-  return { load, open() { if (!allowed()) return; if (!db) return notify('工坊不可用，请允许本地存储'); library(); dialog.showModal(); }, close() { if (dialog.open) dialog.close(); } };
+  function designs() {
+    if (!db || busy) throw Error('工坊不可用');
+    return [...items.values()].map(({url,art,...row})=>row);
+  }
+  async function rebuild(rows) {
+    const result = [];
+    for (const row of rows) {
+      if (!/^custom-[a-f0-9-]{36}$/.test(row.id) || !['draft','live','off'].includes(row.status)) throw Error();
+      const d = importDesign({format:'starr-skin/1',design:row});
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 512;
+      paint(canvas,d,await image(row.source));
+      result.push({...d,id:row.id,status:row.status,source:row.source,art:await blob(canvas)});
+    }
+    return result;
+  }
+  function replaceAll(rows, commit) {
+    return new Promise((resolve,reject)=>{
+      const tx = db.transaction('skins','readwrite');
+      tx.oncomplete = resolve; tx.onabort = ()=>reject(tx.error);
+      const store = tx.objectStore('skins');
+      store.clear();
+      rows.forEach(row=>store.add(row));
+      store.count().onsuccess = ()=>{ try { commit(); } catch { tx.abort(); } };
+    });
+  }
+  return { load, designs, rebuild, replaceAll, open() { if (!allowed()) return; if (!db) return notify('工坊不可用，请允许本地存储'); library(); dialog.showModal(); }, close() { if (dialog.open) dialog.close(); } };
 };
